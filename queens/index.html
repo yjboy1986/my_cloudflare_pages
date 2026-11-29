@@ -1,0 +1,992 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>Queensゲーム</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" rel="stylesheet" />
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+
+      :root {
+        --bg: #f6f4ee;
+        --surface: #ffffff;
+        --ink: #26241f;
+        --ink-soft: #6b675c;
+        --line: #26241f;
+        --thin-line: rgba(38, 36, 31, 0.16);
+        --accent: #b8860b;
+        --accent-ink: #ffffff;
+        --chip-bg: #eceade;
+        --chip-on: #26241f;
+        --chip-on-ink: #ffffff;
+        --danger: #d92d20;
+        --board-size: min(92vw, 520px);
+        --shadow: 0 10px 30px rgba(38, 36, 31, 0.10);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #171713;
+          --surface: #23231f;
+          --ink: #f2efe6;
+          --ink-soft: #a8a496;
+          --line: #171713;
+          --thin-line: rgba(0, 0, 0, 0.22);
+          --accent: #d9a514;
+          --accent-ink: #1c1a12;
+          --chip-bg: #33322b;
+          --chip-on: #f2efe6;
+          --chip-on-ink: #1c1a12;
+          --danger: #ff6b5e;
+          --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        }
+      }
+
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        font-family: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 18px 14px 40px;
+      }
+
+      /* ---------- status bar ---------- */
+      .statusbar {
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .stat {
+        flex: 1;
+        background: var(--surface);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+        padding: 8px 6px 7px;
+        text-align: center;
+        line-height: 1.15;
+      }
+      .stat .num { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+      .stat .lab { font-size: 11px; font-weight: 700; color: var(--ink-soft); letter-spacing: 0.04em; margin-top: 2px; }
+
+      /* ---------- size selector ---------- */
+      .sizes {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .sizes button {
+        flex: 1;
+        min-height: 44px;
+        border: none;
+        border-radius: 12px;
+        background: var(--chip-bg);
+        color: var(--ink);
+        font: inherit;
+        font-weight: 700;
+        font-size: 14px;
+        cursor: pointer;
+        padding: 6px 2px;
+      }
+      .sizes button small { display: block; font-size: 10px; font-weight: 500; color: var(--ink-soft); }
+      .sizes button.on { background: var(--chip-on); color: var(--chip-on-ink); }
+      .sizes button.on small { color: inherit; opacity: 0.75; }
+      .sizes button:disabled { opacity: 0.5; cursor: wait; }
+
+      /* ---------- board ---------- */
+      .board-wrap {
+        position: relative;
+        width: var(--board-size);
+        margin: 0 auto;
+      }
+      .board {
+        display: grid;
+        width: var(--board-size);
+        height: var(--board-size);
+        border-radius: 10px;
+        overflow: hidden;
+        box-shadow: var(--shadow);
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .cell {
+        position: relative;
+        border: 0 solid var(--thin-line);
+        margin: 0;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+      }
+      .cell .q {
+        font-size: calc(var(--board-size) / var(--n) * 0.58);
+        color: #1d1b16;
+        transform: translateY(-2%);
+        pointer-events: none;
+      }
+      .cell .x {
+        font-size: calc(var(--board-size) / var(--n) * 0.34);
+        font-weight: 700;
+        color: rgba(29, 27, 22, 0.42);
+        pointer-events: none;
+      }
+      .cell.conflict {
+        box-shadow: inset 0 0 0 3px var(--danger);
+        z-index: 1;
+      }
+      .cell.conflict .q { color: var(--danger); }
+      .cell.pop .q { animation: pop 0.18s ease-out; }
+      @keyframes pop {
+        0% { transform: scale(0.4); }
+        60% { transform: scale(1.25); }
+        100% { transform: scale(1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .cell.pop .q { animation: none; }
+      }
+
+      .board-cover {
+        position: absolute;
+        inset: 0;
+        border-radius: 10px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(20, 19, 15, 0.45);
+        z-index: 5;
+        padding: 16px;
+      }
+      .board-cover.show { display: flex; }
+      .cover-card {
+        background: var(--surface);
+        color: var(--ink);
+        border-radius: 18px;
+        padding: 22px 20px 18px;
+        text-align: center;
+        max-width: 320px;
+        width: 100%;
+        box-shadow: var(--shadow);
+      }
+      .cover-card .crown { font-size: 40px; line-height: 1; }
+      .cover-card h2 { margin: 8px 0 4px; font-size: 22px; font-weight: 800; }
+      .cover-card p { margin: 0 0 14px; font-size: 14px; color: var(--ink-soft); line-height: 1.6; }
+      .cover-card .row { display: flex; gap: 8px; }
+      .cover-card .row button { flex: 1; }
+      .gen-text { color: #fff; font-weight: 800; font-size: 17px; letter-spacing: 0.06em; }
+
+      /* ---------- message ---------- */
+      .message {
+        min-height: 24px;
+        text-align: center;
+        font-size: 14px;
+        font-weight: 700;
+        margin: 12px 4px 4px;
+      }
+      .message.warn { color: var(--danger); }
+      .message.ok { color: #2e7d32; }
+      @media (prefers-color-scheme: dark) { .message.ok { color: #7bc47f; } }
+
+      /* ---------- controls ---------- */
+      .controls {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .controls button, .btn {
+        min-height: 48px;
+        border: none;
+        border-radius: 12px;
+        background: var(--surface);
+        color: var(--ink);
+        box-shadow: var(--shadow);
+        font: inherit;
+        font-weight: 700;
+        font-size: 14px;
+        cursor: pointer;
+        padding: 6px 4px;
+      }
+      .controls button:disabled, .btn:disabled { opacity: 0.45; cursor: default; }
+      .btn.primary { background: var(--accent); color: var(--accent-ink); }
+      .newgame { width: 100%; margin-top: 10px; font-size: 16px; min-height: 54px; border-radius: 14px; }
+
+      .toggles {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .toggle {
+        flex: 1;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        border-radius: 12px;
+        background: var(--chip-bg);
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        border: none;
+        font-family: inherit;
+        color: var(--ink);
+        padding: 6px;
+      }
+      .toggle .pill {
+        width: 34px; height: 20px;
+        border-radius: 999px;
+        background: rgba(120, 118, 108, 0.45);
+        position: relative;
+        flex: none;
+        transition: background 0.15s;
+      }
+      .toggle .pill::after {
+        content: "";
+        position: absolute;
+        top: 2px; left: 2px;
+        width: 16px; height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: left 0.15s;
+      }
+      .toggle[aria-pressed="true"] .pill { background: var(--accent); }
+      .toggle[aria-pressed="true"] .pill::after { left: 16px; }
+
+      /* ---------- rules ---------- */
+      .rules {
+        background: var(--surface);
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+        padding: 18px 18px 10px;
+        margin-top: 22px;
+      }
+      .rules h2 { font-size: 17px; font-weight: 800; margin: 0 0 10px; }
+      .rules ul { margin: 0; padding: 0; list-style: none; }
+      .rules li {
+        position: relative;
+        padding: 0 0 10px 30px;
+        font-size: 14px;
+        line-height: 1.65;
+      }
+      .rules li .no {
+        position: absolute;
+        left: 0; top: 1px;
+        width: 21px; height: 21px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-size: 12px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .rules .howto {
+        border-top: 1px solid var(--thin-line);
+        padding: 12px 0 8px;
+        font-size: 13.5px;
+        line-height: 1.7;
+        color: var(--ink-soft);
+      }
+      .rules .howto b { color: var(--ink); }
+      .crown-inline { color: #1d1b16; background: #ffd94d; border-radius: 5px; padding: 0 5px; font-weight: 800; }
+      @media (prefers-color-scheme: dark) { .crown-inline { color: #1d1b16; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="statusbar" aria-live="polite">
+        <div class="stat"><div class="num" id="statTime">0:00</div><div class="lab">タイム</div></div>
+        <div class="stat"><div class="num" id="statQueens">0 / 8</div><div class="lab">クイーン</div></div>
+        <div class="stat"><div class="num" id="statWins">0</div><div class="lab">クリア数</div></div>
+      </div>
+
+      <div class="sizes" role="group" aria-label="盤面サイズ">
+        <button type="button" data-size="6">6 × 6<small>かんたん</small></button>
+        <button type="button" data-size="7">7 × 7<small>ふつう</small></button>
+        <button type="button" data-size="8" class="on">8 × 8<small>おすすめ</small></button>
+        <button type="button" data-size="9">9 × 9<small>むずかしい</small></button>
+      </div>
+
+      <div class="board-wrap">
+        <div class="board" id="board" role="grid" aria-label="Queensの盤面"></div>
+        <div class="board-cover" id="cover">
+          <div class="gen-text" id="coverGen">新しい問題を生成中…</div>
+          <div class="cover-card" id="coverCard" hidden>
+            <div class="crown">♛</div>
+            <h2 id="coverTitle">クリア！</h2>
+            <p id="coverText"></p>
+            <div class="row">
+              <button type="button" class="btn" id="btnLook">盤面を見る</button>
+              <button type="button" class="btn primary" id="btnAgain">もう一局</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="message" id="message"></p>
+
+      <div class="controls">
+        <button type="button" id="btnUndo">↩ もどす</button>
+        <button type="button" id="btnHint">ヒント</button>
+        <button type="button" id="btnReset">リセット</button>
+        <button type="button" id="btnSolve">答え</button>
+      </div>
+      <button type="button" class="btn primary newgame" id="btnNew">🎲 新しい問題</button>
+
+      <div class="toggles">
+        <button type="button" class="toggle" id="tgConflict" aria-pressed="true">
+          <span class="pill"></span>ぶつかり表示
+        </button>
+        <button type="button" class="toggle" id="tgAutoX" aria-pressed="false">
+          <span class="pill"></span>クイーン周りを自動で ✕
+        </button>
+      </div>
+
+      <section class="rules">
+        <h2>ルール</h2>
+        <ul>
+          <li><span class="no">1</span>すべての<b>行</b>と<b>列</b>に、クイーンをちょうど1つずつ置く。</li>
+          <li><span class="no">2</span>同じ<b>色の領域</b>にも、クイーンはちょうど1つだけ。</li>
+          <li><span class="no">3</span>クイーン同士は、縦・横・<b>斜めでも触れ合ってはいけない</b>（隣のマスにも置けない）。</li>
+        </ul>
+        <p class="howto">
+          <b>あそび方：</b>マスをタップすると <b>✕</b>（候補から外す印）、もう1回タップすると <span class="crown-inline">♛ クイーン</span>、さらにもう1回で空に戻ります。✕ はドラッグでなぞってまとめて付けられます。問題は解が1つだけになるように自動生成されます。
+        </p>
+      </section>
+    </main>
+
+    <script>
+      "use strict";
+
+      /* ================= palette ================= */
+      var PALETTE = [
+        "#ffd94d", /* yellow */
+        "#b7a6e8", /* lavender */
+        "#ffa26b", /* orange */
+        "#9bd1a8", /* green */
+        "#8fc1e9", /* blue */
+        "#f49ac1", /* pink */
+        "#7fd1c0", /* teal */
+        "#e8c39e", /* tan */
+        "#c3d94e", /* lime */
+        "#f28b82"  /* coral */
+      ];
+
+      /* ================= state ================= */
+      var EMPTY = 0, MARK = 1, QUEEN = 2;
+      var n = 8;
+      var regionMap = null;   /* n x n region id */
+      var solution = null;    /* solution[row] = col */
+      var cells = null;       /* n x n EMPTY/MARK/QUEEN */
+      var undoStack = [];
+      var startedAt = null;   /* ms epoch when timer started */
+      var elapsedBefore = 0;  /* accumulated ms before current run */
+      var timerId = null;
+      var finished = false;   /* won or answer shown */
+      var wonGame = false;
+      var hintsUsed = 0;
+      var wins = 0;
+      var showConflicts = true;
+      var autoX = false;
+      var generating = false;
+      var painting = null;    /* 'mark' | 'erase' | null */
+      var lastPaintKey = "";
+
+      var boardEl = document.getElementById("board");
+      var msgEl = document.getElementById("message");
+      var coverEl = document.getElementById("cover");
+      var coverGenEl = document.getElementById("coverGen");
+      var coverCardEl = document.getElementById("coverCard");
+      var statTimeEl = document.getElementById("statTime");
+      var statQueensEl = document.getElementById("statQueens");
+      var statWinsEl = document.getElementById("statWins");
+
+      /* ================= helpers ================= */
+      function shuffle(a) {
+        for (var i = a.length - 1; i > 0; i--) {
+          var j = (Math.random() * (i + 1)) | 0;
+          var t = a[i]; a[i] = a[j]; a[j] = t;
+        }
+        return a;
+      }
+      function fmtTime(ms) {
+        var s = Math.floor(ms / 1000);
+        var m = Math.floor(s / 60);
+        s = s % 60;
+        return m + ":" + (s < 10 ? "0" : "") + s;
+      }
+      function snapshot() {
+        return cells.map(function (row) { return row.slice(); });
+      }
+      function pushHistory() {
+        undoStack.push(snapshot());
+        if (undoStack.length > 300) undoStack.shift();
+      }
+
+      /* ================= puzzle generation ================= */
+      /* Random valid queen placement: one per row/col, no touching. */
+      function randomPlacement(size) {
+        var usedCol = new Array(size).fill(false);
+        var place = new Array(size).fill(-1);
+        function bt(row, prevCol) {
+          if (row === size) return true;
+          var cols = shuffle(Array.from({ length: size }, function (_, i) { return i; }));
+          for (var k = 0; k < cols.length; k++) {
+            var c = cols[k];
+            if (usedCol[c]) continue;
+            if (prevCol !== -1 && Math.abs(c - prevCol) <= 1) continue;
+            usedCol[c] = true; place[row] = c;
+            if (bt(row + 1, c)) return true;
+            usedCol[c] = false; place[row] = -1;
+          }
+          return false;
+        }
+        bt(0, -1);
+        return place;
+      }
+
+      /* Grow one region per queen until the board is full: repeatedly
+         expand a random region into a random neighbouring empty cell. */
+      function growRegions(place, size) {
+        var map = [];
+        var r, c;
+        for (r = 0; r < size; r++) map.push(new Array(size).fill(-1));
+        for (r = 0; r < size; r++) map[r][place[r]] = r;
+        var remaining = size * size - size;
+        var dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+        while (remaining > 0) {
+          var frontier = new Map();
+          for (r = 0; r < size; r++) {
+            for (c = 0; c < size; c++) {
+              if (map[r][c] !== -1) continue;
+              var seen = {};
+              for (var d = 0; d < 4; d++) {
+                var nr = r + dirs[d][0], nc = c + dirs[d][1];
+                if (nr < 0 || nc < 0 || nr >= size || nc >= size) continue;
+                var reg = map[nr][nc];
+                if (reg !== -1 && !seen[reg]) {
+                  seen[reg] = true;
+                  if (!frontier.has(reg)) frontier.set(reg, []);
+                  frontier.get(reg).push(r * size + c);
+                }
+              }
+            }
+          }
+          if (!frontier.size) break;
+          var regs = Array.from(frontier.keys());
+          var chosen = regs[(Math.random() * regs.length) | 0];
+          var cand = frontier.get(chosen);
+          var cell = cand[(Math.random() * cand.length) | 0];
+          map[(cell / size) | 0][cell % size] = chosen;
+          remaining--;
+        }
+        return map;
+      }
+
+      /* Find up to `limit` solutions; node budget guards worst cases. */
+      function findSolutions(map, size, limit) {
+        var sols = [], nodes = 0;
+        var usedCol = new Array(size).fill(false);
+        var usedReg = new Array(size).fill(false);
+        var place = new Array(size).fill(-1);
+        function bt(row, prevCol) {
+          if (sols.length >= limit) return;
+          if (++nodes > 300000) return;
+          if (row === size) { sols.push(place.slice()); return; }
+          for (var c = 0; c < size; c++) {
+            if (usedCol[c]) continue;
+            if (prevCol !== -1 && Math.abs(c - prevCol) <= 1) continue;
+            var reg = map[row][c];
+            if (usedReg[reg]) continue;
+            usedCol[c] = true; usedReg[reg] = true; place[row] = c;
+            bt(row + 1, c);
+            usedCol[c] = false; usedReg[reg] = false; place[row] = -1;
+            if (sols.length >= limit) return;
+          }
+        }
+        bt(0, -1);
+        return sols;
+      }
+
+      /* Would region `reg` stay connected if cell (qr,qc) left it? */
+      function regionStaysConnected(map, size, reg, qr, qc) {
+        var total = 0, sr = -1, sc = -1, r, c;
+        for (r = 0; r < size; r++) for (c = 0; c < size; c++) {
+          if (map[r][c] === reg && !(r === qr && c === qc)) {
+            total++;
+            if (sr < 0) { sr = r; sc = c; }
+          }
+        }
+        if (total === 0) return false;
+        var seen = {}, stack = [[sr, sc]], cnt = 0;
+        var dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+        seen[sr * size + sc] = true;
+        while (stack.length) {
+          var cur = stack.pop();
+          cnt++;
+          for (var d = 0; d < 4; d++) {
+            var nr = cur[0] + dirs[d][0], nc = cur[1] + dirs[d][1];
+            if (nr < 0 || nc < 0 || nr >= size || nc >= size) continue;
+            if (nr === qr && nc === qc) continue;
+            if (map[nr][nc] !== reg) continue;
+            var k = nr * size + nc;
+            if (seen[k]) continue;
+            seen[k] = true;
+            stack.push([nr, nc]);
+          }
+        }
+        return cnt === total;
+      }
+
+      /* Eliminate every alternative solution by recoloring one of its
+         queen cells into a neighbouring region (which that alternative
+         already uses for another queen), keeping the seed valid and
+         every region connected. When no such recolor exists, nudge the
+         board with a random valid recolor and keep going. Returns the
+         map, or null if it never converges. */
+      function repairPuzzle(map, seed, size) {
+        var dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+        var seedKey = seed.join();
+        var seedCells = {};
+        var r;
+        for (r = 0; r < size; r++) seedCells[r * size + seed[r]] = true;
+        var stuck = 0;
+        for (var iter = 0; iter < 3000; iter++) {
+          var sols = findSolutions(map, size, 3);
+          var alt = null;
+          for (var i = 0; i < sols.length; i++) {
+            if (sols[i].join() !== seedKey) { alt = sols[i]; break; }
+          }
+          if (!alt) return map;
+          var rows = shuffle(Array.from({ length: size }, function (_, i) { return i; }))
+            .filter(function (rw) { return alt[rw] !== seed[rw]; });
+          var fixed = false;
+          for (var ri = 0; ri < rows.length && !fixed; ri++) {
+            var qr = rows[ri], qc = alt[qr];
+            var oldReg = map[qr][qc];
+            var targets = [];
+            for (var d = 0; d < 4; d++) {
+              var nr = qr + dirs[d][0], nc = qc + dirs[d][1];
+              if (nr < 0 || nc < 0 || nr >= size || nc >= size) continue;
+              var reg = map[nr][nc];
+              if (reg !== oldReg && targets.indexOf(reg) < 0) targets.push(reg);
+            }
+            shuffle(targets);
+            for (var ti = 0; ti < targets.length; ti++) {
+              if (!regionStaysConnected(map, size, oldReg, qr, qc)) break;
+              map[qr][qc] = targets[ti];
+              fixed = true;
+              break;
+            }
+          }
+          if (!fixed) {
+            stuck++;
+            if (stuck > 60) return null;
+            var done = false;
+            for (var tries = 0; tries < 40 && !done; tries++) {
+              var pr = (Math.random() * size) | 0, pc = (Math.random() * size) | 0;
+              if (seedCells[pr * size + pc]) continue;
+              var oReg = map[pr][pc];
+              var tg = [];
+              for (var d2 = 0; d2 < 4; d2++) {
+                var nr2 = pr + dirs[d2][0], nc2 = pc + dirs[d2][1];
+                if (nr2 < 0 || nc2 < 0 || nr2 >= size || nc2 >= size) continue;
+                var rg = map[nr2][nc2];
+                if (rg !== oReg && tg.indexOf(rg) < 0) tg.push(rg);
+              }
+              if (!tg.length) continue;
+              if (!regionStaysConnected(map, size, oReg, pr, pc)) continue;
+              map[pr][pc] = tg[(Math.random() * tg.length) | 0];
+              done = true;
+            }
+            if (!done) return null;
+          }
+        }
+        return null;
+      }
+
+      function generatePuzzle(size) {
+        var fallback = null;
+        for (var attempt = 0; attempt < 25; attempt++) {
+          var seed = randomPlacement(size);
+          var map = growRegions(seed, size);
+          if (!fallback) fallback = { map: map, solution: seed };
+          var repaired = repairPuzzle(map, seed, size);
+          if (repaired) return { map: repaired, solution: seed };
+        }
+        return fallback;
+      }
+
+      /* ================= game setup ================= */
+      function newGame() {
+        if (generating) return;
+        generating = true;
+        setControlsEnabled(false);
+        coverCardEl.hidden = true;
+        coverGenEl.style.display = "";
+        coverGenEl.textContent = "新しい問題を生成中…";
+        coverEl.classList.add("show");
+        setTimeout(function () {
+          var puzzle = generatePuzzle(n);
+          regionMap = puzzle.map;
+          solution = puzzle.solution;
+          cells = [];
+          for (var r = 0; r < n; r++) cells.push(new Array(n).fill(EMPTY));
+          undoStack = [];
+          hintsUsed = 0;
+          finished = false;
+          wonGame = false;
+          startedAt = null;
+          elapsedBefore = 0;
+          stopTimer();
+          statTimeEl.textContent = "0:00";
+          buildBoard();
+          refresh();
+          setMessage("", "");
+          coverEl.classList.remove("show");
+          generating = false;
+          setControlsEnabled(true);
+        }, 40);
+      }
+
+      function setControlsEnabled(on) {
+        var ids = ["btnUndo", "btnHint", "btnReset", "btnSolve", "btnNew"];
+        ids.forEach(function (id) { document.getElementById(id).disabled = !on; });
+        document.querySelectorAll(".sizes button").forEach(function (b) { b.disabled = !on; });
+      }
+
+      function buildBoard() {
+        boardEl.style.setProperty("--n", n);
+        boardEl.style.gridTemplateColumns = "repeat(" + n + ", 1fr)";
+        boardEl.style.gridTemplateRows = "repeat(" + n + ", 1fr)";
+        boardEl.innerHTML = "";
+        for (var r = 0; r < n; r++) {
+          for (var c = 0; c < n; c++) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "cell";
+            b.dataset.r = r;
+            b.dataset.c = c;
+            b.setAttribute("role", "gridcell");
+            b.setAttribute("aria-label", (r + 1) + "行" + (c + 1) + "列");
+            b.style.background = PALETTE[regionMap[r][c] % PALETTE.length];
+            var reg = regionMap[r][c];
+            var bw = function (cond) { return cond ? "3px" : "1px"; };
+            b.style.borderTopWidth = bw(r === 0 || regionMap[r - 1][c] !== reg);
+            b.style.borderBottomWidth = bw(r === n - 1 || regionMap[r + 1][c] !== reg);
+            b.style.borderLeftWidth = bw(c === 0 || regionMap[r][c - 1] !== reg);
+            b.style.borderRightWidth = bw(c === n - 1 || regionMap[r][c + 1] !== reg);
+            b.style.borderTopColor = (r === 0 || regionMap[r - 1][c] !== reg) ? "var(--line)" : "var(--thin-line)";
+            b.style.borderBottomColor = (r === n - 1 || regionMap[r + 1][c] !== reg) ? "var(--line)" : "var(--thin-line)";
+            b.style.borderLeftColor = (c === 0 || regionMap[r][c - 1] !== reg) ? "var(--line)" : "var(--thin-line)";
+            b.style.borderRightColor = (c === n - 1 || regionMap[r][c + 1] !== reg) ? "var(--line)" : "var(--thin-line)";
+            boardEl.appendChild(b);
+          }
+        }
+      }
+
+      function cellEl(r, c) {
+        return boardEl.children[r * n + c];
+      }
+
+      /* ================= conflicts & refresh ================= */
+      function conflictSet() {
+        var bad = {};
+        var queens = [];
+        for (var r = 0; r < n; r++)
+          for (var c = 0; c < n; c++)
+            if (cells[r][c] === QUEEN) queens.push([r, c]);
+        for (var i = 0; i < queens.length; i++) {
+          for (var j = i + 1; j < queens.length; j++) {
+            var a = queens[i], b = queens[j];
+            var touch = Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1;
+            if (a[0] === b[0] || a[1] === b[1] ||
+                regionMap[a[0]][a[1]] === regionMap[b[0]][b[1]] || touch) {
+              bad[a[0] * n + a[1]] = true;
+              bad[b[0] * n + b[1]] = true;
+            }
+          }
+        }
+        return bad;
+      }
+
+      function refresh() {
+        var bad = conflictSet();
+        var q = 0;
+        for (var r = 0; r < n; r++) {
+          for (var c = 0; c < n; c++) {
+            var el = cellEl(r, c);
+            var v = cells[r][c];
+            if (v === QUEEN) {
+              q++;
+              el.innerHTML = '<span class="q">♛</span>';
+            } else if (v === MARK) {
+              el.innerHTML = '<span class="x">✕</span>';
+            } else {
+              el.innerHTML = "";
+            }
+            el.classList.toggle("conflict", showConflicts && !!bad[r * n + c]);
+          }
+        }
+        statQueensEl.textContent = q + " / " + n;
+        if (!finished) {
+          if (showConflicts && Object.keys(bad).length > 0) {
+            setMessage("クイーン同士がぶつかっています", "warn");
+          } else if (msgEl.classList.contains("warn")) {
+            setMessage("", "");
+          }
+        }
+        return { queens: q, conflicts: Object.keys(bad).length };
+      }
+
+      function setMessage(text, kind) {
+        msgEl.textContent = text;
+        msgEl.className = "message" + (kind ? " " + kind : "");
+      }
+
+      /* ================= timer ================= */
+      function startTimerIfNeeded() {
+        if (startedAt !== null || finished) return;
+        startedAt = Date.now();
+        timerId = setInterval(function () {
+          statTimeEl.textContent = fmtTime(elapsedBefore + (Date.now() - startedAt));
+        }, 250);
+      }
+      function stopTimer() {
+        if (timerId !== null) { clearInterval(timerId); timerId = null; }
+        if (startedAt !== null) {
+          elapsedBefore += Date.now() - startedAt;
+          startedAt = null;
+        }
+        statTimeEl.textContent = fmtTime(elapsedBefore);
+      }
+      function elapsedMs() {
+        return elapsedBefore + (startedAt !== null ? Date.now() - startedAt : 0);
+      }
+
+      /* ================= moves ================= */
+      function applyAutoX(r, c) {
+        var reg = regionMap[r][c];
+        for (var i = 0; i < n; i++) {
+          for (var j = 0; j < n; j++) {
+            if (i === r && j === c) continue;
+            if (cells[i][j] !== EMPTY) continue;
+            if (i === r || j === c || regionMap[i][j] === reg ||
+                (Math.abs(i - r) <= 1 && Math.abs(j - c) <= 1)) {
+              cells[i][j] = MARK;
+            }
+          }
+        }
+      }
+
+      function afterMove() {
+        var st = refresh();
+        if (!finished && st.queens === n && st.conflicts === 0) {
+          finished = true;
+          wonGame = true;
+          wins++;
+          statWinsEl.textContent = wins;
+          stopTimer();
+          var t = fmtTime(elapsedMs());
+          setMessage("", "");
+          document.getElementById("coverTitle").textContent = "クリア！";
+          document.getElementById("coverText").textContent =
+            n + " × " + n + " を " + t + " で解きました。" +
+            (hintsUsed > 0 ? "（ヒント " + hintsUsed + " 回）" : "ノーヒントクリアです。");
+          coverGenEl.style.display = "none";
+          coverCardEl.hidden = false;
+          coverEl.classList.add("show");
+          burst();
+        }
+      }
+
+      function tapCell(r, c) {
+        if (finished || generating) return;
+        startTimerIfNeeded();
+        pushHistory();
+        var next = (cells[r][c] + 1) % 3;
+        cells[r][c] = next;
+        if (next === QUEEN) {
+          var el = cellEl(r, c);
+          el.classList.remove("pop");
+          void el.offsetWidth;
+          el.classList.add("pop");
+          if (autoX) applyAutoX(r, c);
+          painting = null;
+        } else if (next === MARK) {
+          painting = "mark";
+        } else {
+          painting = "erase";
+        }
+        lastPaintKey = r + "," + c;
+        afterMove();
+      }
+
+      function paintCell(r, c) {
+        var key = r + "," + c;
+        if (key === lastPaintKey) return;
+        lastPaintKey = key;
+        if (painting === "mark" && cells[r][c] === EMPTY) {
+          cells[r][c] = MARK;
+          refresh();
+        } else if (painting === "erase" && cells[r][c] === MARK) {
+          cells[r][c] = EMPTY;
+          refresh();
+        }
+      }
+
+      boardEl.addEventListener("pointerdown", function (e) {
+        var cell = e.target.closest(".cell");
+        if (!cell) return;
+        e.preventDefault();
+        tapCell(+cell.dataset.r, +cell.dataset.c);
+      });
+      boardEl.addEventListener("pointermove", function (e) {
+        if (!painting || finished) return;
+        var t = document.elementFromPoint(e.clientX, e.clientY);
+        if (!t) return;
+        var cell = t.closest ? t.closest(".cell") : null;
+        if (!cell || !boardEl.contains(cell)) return;
+        paintCell(+cell.dataset.r, +cell.dataset.c);
+      });
+      window.addEventListener("pointerup", function () { painting = null; });
+      window.addEventListener("pointercancel", function () { painting = null; });
+      boardEl.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+      /* ================= controls ================= */
+      document.getElementById("btnNew").addEventListener("click", newGame);
+      document.getElementById("btnAgain").addEventListener("click", newGame);
+      document.getElementById("btnLook").addEventListener("click", function () {
+        coverEl.classList.remove("show");
+      });
+      document.getElementById("btnUndo").addEventListener("click", function () {
+        if (finished || !undoStack.length) return;
+        cells = undoStack.pop();
+        painting = null;
+        afterMove();
+      });
+      document.getElementById("btnReset").addEventListener("click", function () {
+        if (finished || generating) return;
+        var allEmpty = cells.every(function (row) {
+          return row.every(function (v) { return v === EMPTY; });
+        });
+        if (allEmpty) return;
+        pushHistory();
+        for (var r = 0; r < n; r++) cells[r].fill(EMPTY);
+        setMessage("", "");
+        refresh();
+      });
+      document.getElementById("btnHint").addEventListener("click", function () {
+        if (finished || generating) return;
+        var missing = [];
+        for (var r = 0; r < n; r++) {
+          if (cells[r][solution[r]] !== QUEEN) missing.push(r);
+        }
+        if (!missing.length) return;
+        startTimerIfNeeded();
+        pushHistory();
+        var row = missing[(Math.random() * missing.length) | 0];
+        var col = solution[row];
+        /* clear any other queen sharing row/col/region so the hint lands cleanly */
+        for (var i = 0; i < n; i++) {
+          for (var j = 0; j < n; j++) {
+            if (cells[i][j] === QUEEN &&
+                (i === row || j === col || regionMap[i][j] === regionMap[row][col])) {
+              cells[i][j] = EMPTY;
+            }
+          }
+        }
+        cells[row][col] = QUEEN;
+        if (autoX) applyAutoX(row, col);
+        hintsUsed++;
+        setMessage("ヒント：クイーンを1つ置きました（" + hintsUsed + "回目）", "");
+        afterMove();
+        if (!finished) setMessage("ヒント：クイーンを1つ置きました（" + hintsUsed + "回目）", "");
+      });
+      document.getElementById("btnSolve").addEventListener("click", function () {
+        if (finished || generating) return;
+        pushHistory();
+        for (var r = 0; r < n; r++) {
+          for (var c = 0; c < n; c++) {
+            cells[r][c] = (solution[r] === c) ? QUEEN : EMPTY;
+          }
+        }
+        finished = true;
+        wonGame = false;
+        stopTimer();
+        refresh();
+        setMessage("答えを表示しました。「新しい問題」でもう一局どうぞ。", "");
+      });
+
+      var tgConflict = document.getElementById("tgConflict");
+      tgConflict.addEventListener("click", function () {
+        showConflicts = !showConflicts;
+        tgConflict.setAttribute("aria-pressed", showConflicts ? "true" : "false");
+        if (!showConflicts) setMessage("", "");
+        refresh();
+      });
+      var tgAutoX = document.getElementById("tgAutoX");
+      tgAutoX.addEventListener("click", function () {
+        autoX = !autoX;
+        tgAutoX.setAttribute("aria-pressed", autoX ? "true" : "false");
+      });
+
+      document.querySelectorAll(".sizes button").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var size = +b.dataset.size;
+          if (size === n && regionMap) return;
+          document.querySelectorAll(".sizes button").forEach(function (x) {
+            x.classList.toggle("on", x === b);
+          });
+          n = size;
+          newGame();
+        });
+      });
+
+      /* ================= celebration ================= */
+      function burst() {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        var wrap = document.querySelector(".board-wrap");
+        var colors = PALETTE.concat(["#26241f"]);
+        for (var i = 0; i < 26; i++) {
+          var s = document.createElement("span");
+          var size = 6 + Math.random() * 7;
+          s.style.cssText =
+            "position:absolute;top:38%;left:50%;z-index:6;pointer-events:none;" +
+            "width:" + size + "px;height:" + size + "px;border-radius:" +
+            (Math.random() < 0.5 ? "50%" : "2px") + ";" +
+            "background:" + colors[(Math.random() * colors.length) | 0] + ";";
+          wrap.appendChild(s);
+          var dx = (Math.random() - 0.5) * 340;
+          var dy = -(60 + Math.random() * 160);
+          var fall = 190 + Math.random() * 160;
+          s.animate([
+            { transform: "translate(-50%,-50%) rotate(0deg)", opacity: 1 },
+            { transform: "translate(calc(-50% + " + dx * 0.7 + "px), " + dy + "px) rotate(200deg)", opacity: 1, offset: 0.45 },
+            { transform: "translate(calc(-50% + " + dx + "px), " + fall + "px) rotate(420deg)", opacity: 0 }
+          ], { duration: 1100 + Math.random() * 500, easing: "cubic-bezier(.2,.7,.3,1)" })
+          .onfinish = (function (el) { return function () { el.remove(); }; })(s);
+        }
+      }
+
+      /* ================= go ================= */
+      newGame();
+    </script>
+  </body>
+</html>
