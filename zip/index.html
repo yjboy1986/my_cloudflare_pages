@@ -41,7 +41,7 @@
 </head>
 <body>
 <h1>Zip</h1>
-<div class="sub">数字を順番に通りながら、すべてのマスを一筆で埋めよう。<br>壁は通れません。ドラッグ（またはクリック）で線を引きます。</div>
+<div class="sub">数字を順番に通りながら、すべてのマスを一筆で埋めよう。<br>一番大きい数字がゴールで、線はそのマスで終わります。壁は通れません。ドラッグ（またはクリック）で線を引きます。</div>
 <div id="hud">
   <span>サイズ <select id="size"><option value="5">5×5</option><option value="6" selected>6×6</option><option value="7">7×7</option></select></span>
   <span>タイム <b id="time">0:00</b></span>
@@ -105,8 +105,8 @@ function randomHamiltonianPath(n){
 
 function countSolutions(n, cp, walls, limit){
   const total = n * n;
-  let start = -1, maxCp = 0;
-  for (const [cell, v] of cp){ if (v === 1) start = cell; if (v > maxCp) maxCp = v; }
+  let start = -1, maxCp = 0, goal = -1;
+  for (const [cell, v] of cp){ if (v === 1) start = cell; if (v > maxCp){ maxCp = v; goal = cell; } }
   let count = 0;
   const visited = new Set([start]);
   let next = 2;
@@ -125,11 +125,12 @@ function countSolutions(n, cp, walls, limit){
   }
   function dfs(head){
     if (count >= limit) return;
-    if (visited.size === total){ if (next === maxCp + 1) count++; return; }
+    if (visited.size === total){ if (next === maxCp + 1 && head === goal) count++; return; }
     if (!connectedOk(head)) return;
     for (const nb of openNbrs(head)){
       const v = cp.get(nb);
       if (v !== undefined && v !== next) continue;
+      if (v === maxCp && visited.size !== total - 1) continue;
       visited.add(nb);
       if (v !== undefined) next++;
       dfs(nb);
@@ -148,6 +149,8 @@ function generatePuzzle(n){
     const idx = [0];
     let i = 4 + Math.floor(Math.random() * 3);
     while (i < sol.length - 1){ idx.push(i); i += 4 + Math.floor(Math.random() * 3); }
+    if (idx.length > 1 && sol.length - 1 - idx[idx.length - 1] < 3) idx.pop();
+    idx.push(sol.length - 1);
     const cp = new Map(idx.map((j, k) => [sol[j], k + 1]));
     const solEdges = new Set();
     for (let t = 0; t + 1 < sol.length; t++) solEdges.add(ekey(sol[t], sol[t + 1]));
@@ -194,6 +197,7 @@ function validatePath(n, cp, walls, path){
       if (walls.has(ekey(p, cell))) return false;
     }
   }
+  if (cp.get(path[path.length - 1]) !== maxCp) return false;
   return next === maxCp + 1;
 }
 // ===== LOGIC END =====
@@ -229,6 +233,7 @@ function canExtend(cell){
   if (WALLS.has(ekey(head, cell))) return false;
   const v = CP.get(cell);
   if (v !== undefined && v !== nextExpected()) return false;
+  if (v !== undefined && v === Math.max(...CP.values()) && path.length !== N * N - 1) return false;
   return true;
 }
 function tryExtend(cell){
