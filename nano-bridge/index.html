@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini Nano 橋渡し実験</title>
+<style>
+  body { font-family: sans-serif; margin: 2em auto; max-width: 720px; padding: 0 1em; line-height: 1.6; }
+  .box { border: 1px solid #888; border-radius: 8px; padding: 1em; margin: 1em 0; }
+  #status { font-weight: bold; }
+  textarea { width: 100%; box-sizing: border-box; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #f4f4f4; padding: .8em; border-radius: 6px; }
+  button { font-size: 1em; padding: .4em 1.2em; margin: .3em 0; }
+</style>
+</head>
+<body>
+<h1>Gemini Nano 橋渡し実験</h1>
+<p>このページは Chrome 内蔵の Gemini Nano（Prompt API / LanguageModel）に、ページ経由で文を渡して応答を読み取る実験用です。Muse が用意した文を Nano に渡し、返ってきた応答を Muse が読み取る「橋渡し」が成立するかを確認します。</p>
+
+<div class="box">
+  <div>状態: <span id="status">確認中…</span></div>
+  <div id="detail"></div>
+  <div id="progress"></div>
+</div>
+
+<div class="box">
+  <h2>固定テスト（Muse からの文）</h2>
+  <p id="fixedmsg">次の文を1行で要約してください：自作言語 holmes の合議では、通常の相談は API 経由で行い、節目の相談はブラウザの継続会話で行うハイブリッド方式が、2026年12月1日に採用された。</p>
+  <button id="runfixed">固定テストを実行</button>
+  <pre id="fixedout">（未実行）</pre>
+</div>
+
+<div class="box">
+  <h2>自由入力</h2>
+  <textarea id="freein" rows="3" placeholder="Nano への文を入力"></textarea><br>
+  <button id="runfree">Nano に渡す</button>
+  <pre id="freeout">（未実行）</pre>
+</div>
+
+<script>
+const statusEl = document.getElementById('status');
+const detailEl = document.getElementById('detail');
+const progressEl = document.getElementById('progress');
+
+async function checkAvailability() {
+  if (!('LanguageModel' in self)) {
+    statusEl.textContent = 'unavailable (LanguageModel がありません)';
+    detailEl.textContent = 'この Chrome では Prompt API が公開されていません。';
+    return 'unavailable';
+  }
+  try {
+    const a = await LanguageModel.availability();
+    statusEl.textContent = a;
+    if (a === 'available') detailEl.textContent = 'Gemini Nano は利用可能です。';
+    if (a === 'downloadable') detailEl.textContent = 'モデルはダウンロード可能です。「固定テストを実行」を押すとダウンロードが始まります（数GB、時間がかかります）。';
+    if (a === 'downloading') detailEl.textContent = 'モデルをダウンロード中です。';
+    if (a === 'unavailable') detailEl.textContent = 'この端末では Gemini Nano を利用できません（ハードウェア要件など）。';
+    return a;
+  } catch (e) {
+    statusEl.textContent = 'error';
+    detailEl.textContent = 'availability の確認でエラー: ' + e.message;
+    return 'error';
+  }
+}
+
+async function askNano(text, outEl) {
+  outEl.textContent = 'Nano に送信中…';
+  try {
+    const session = await LanguageModel.create({
+      monitor(m) {
+        m.addEventListener('downloadprogress', (e) => {
+          progressEl.textContent = 'モデルダウンロード中: ' + Math.round(e.loaded * 100) + '%';
+        });
+      }
+    });
+    const reply = await session.prompt(text);
+    outEl.textContent = reply;
+    session.destroy();
+    progressEl.textContent = '';
+    checkAvailability();
+  } catch (e) {
+    outEl.textContent = 'エラー: ' + e.message;
+  }
+}
+
+document.getElementById('runfixed').addEventListener('click', () => {
+  askNano(document.getElementById('fixedmsg').textContent, document.getElementById('fixedout'));
+});
+document.getElementById('runfree').addEventListener('click', () => {
+  askNano(document.getElementById('freein').value, document.getElementById('freeout'));
+});
+checkAvailability();
+</script>
+</body>
+</html>
