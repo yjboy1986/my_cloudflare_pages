@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>軍儀（入門編）</title>
+<style>
+  :root{
+    --ink:#22303c; --muted:#6b7a86; --paper:#f6f1e5; --panel:#fffdf6;
+    --board:#e8d9b0; --line:#b39b5e; --sel:#2f7fd0; --cap:#d03a2f; --stk:#7a4fd0;
+    --white:#fdfdf8; --black:#2b2b30;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+    background:var(--paper); color:var(--ink); display:flex; flex-direction:column; align-items:center; padding:14px 8px 30px;}
+  h1{font-size:26px; margin:4px 0 2px; letter-spacing:.3em;}
+  .sub{color:var(--muted); font-size:13px; text-align:center; line-height:1.7; max-width:560px;}
+  #turn{margin:12px 0 4px; font-size:17px; font-weight:700;}
+  #turn .w{color:#555;}
+  #status{min-height:22px; font-size:14px; color:var(--cap); font-weight:700;}
+  #boardwrap{display:flex; margin-top:6px;}
+  #rows{display:flex; flex-direction:column; margin-right:4px;}
+  #rows span, #cols span{display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:11px;}
+  #cols{display:flex; margin-left:18px;}
+  #board{display:grid; grid-template-columns:repeat(9,1fr); background:var(--board);
+    border:2px solid var(--line); width:min(92vw,504px); aspect-ratio:1;}
+  .cell{border:1px solid var(--line); position:relative; display:flex; align-items:center; justify-content:center; cursor:pointer;}
+  .cell.sel{box-shadow:inset 0 0 0 3px var(--sel);}
+  .cell.tgt{box-shadow:inset 0 0 0 3px #57a773;}
+  .cell.tgtcap{box-shadow:inset 0 0 0 3px var(--cap);}
+  .cell.tgtstk{box-shadow:inset 0 0 0 3px var(--stk);}
+  .cell.check{box-shadow:inset 0 0 0 3px var(--cap); background:#f3c1bb;}
+  .tok{width:82%; aspect-ratio:1; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    font-weight:700; font-size:clamp(15px,4.6vw,25px); line-height:1; position:relative; user-select:none;}
+  .tok.W{background:var(--white); color:var(--ink); border:2px solid #8a8a7a;}
+  .tok.B{background:var(--black); color:#f2f2ea; border:2px solid #000;}
+  .tok.B span{transform:rotate(180deg);}
+  .tok .tier{position:absolute; right:-4px; top:-4px; background:var(--sel); color:#fff; border-radius:50%;
+    width:17px; height:17px; font-size:11px; display:flex; align-items:center; justify-content:center;}
+  .under{position:absolute; left:2px; bottom:1px; font-size:10px; color:var(--muted); background:rgba(255,255,255,.75);
+    border-radius:3px; padding:0 2px;}
+  .hands{display:flex; gap:18px; margin-top:12px; flex-wrap:wrap; justify-content:center;}
+  .handbox{background:var(--panel); border:1px solid #ddd2ae; border-radius:8px; padding:6px 10px; min-width:230px;}
+  .handbox h3{margin:2px 0 6px; font-size:13px; color:var(--muted);}
+  .handbox.active{box-shadow:0 0 0 2px var(--sel);}
+  .chip{display:inline-flex; align-items:center; gap:3px; margin:2px; padding:3px 8px; border-radius:20px;
+    border:1.5px solid #8a8a7a; background:var(--white); cursor:pointer; font-weight:700; font-size:15px;}
+  .chip.B{background:var(--black); color:#f2f2ea; border-color:#000;}
+  .chip.sel{box-shadow:0 0 0 3px var(--sel);}
+  .chip.off{opacity:.35; cursor:default;}
+  .chip .cnt{font-size:12px; color:var(--muted);}
+  .bar{margin-top:12px; display:flex; gap:8px;}
+  button{font-size:14px; padding:7px 14px; border-radius:8px; border:1px solid #c9bd93; background:var(--panel); cursor:pointer;}
+  button.primary{background:var(--sel); color:#fff; border-color:var(--sel);}
+  button.capbtn{background:var(--cap); color:#fff; border-color:var(--cap);}
+  button.stkbtn{background:var(--stk); color:#fff; border-color:var(--stk);}
+  #choice{margin-top:10px; display:none; gap:8px; align-items:center; font-size:14px;}
+  #log{margin-top:14px; width:min(92vw,504px); height:110px; overflow-y:auto; background:var(--panel);
+    border:1px solid #ddd2ae; border-radius:8px; padding:8px 12px; font-size:13px; line-height:1.8;}
+  .note{color:var(--muted); font-size:12px; margin-top:14px; max-width:560px; line-height:1.8;}
+  .note b{color:var(--ink);}
+</style>
+</head>
+<body>
+<h1>軍儀</h1>
+<div class="sub">入門編（推奨初期配置①・特殊駒なし・ツケは2段まで・帥ツケなし）で遊ぶ2人対戦版です。<br>
+相手の「帥」を先に捕獲した方が勝ち。駒は取る代わりに重ねる（ツケる）こともできます。</div>
+<div id="turn"></div>
+<div id="status"></div>
+<div id="cols"></div>
+<div id="boardwrap">
+  <div id="rows"></div>
+  <div id="board"></div>
+</div>
+<div class="hands">
+  <div class="handbox" id="handWbox"><h3>白（先手）の手駒</h3><div id="handW"></div></div>
+  <div class="handbox" id="handBbox"><h3>黒（後手）の手駒</h3><div id="handB"></div></div>
+</div>
+<div id="choice"><span id="choicemsg"></span><button class="capbtn" id="btnCap">取る</button><button class="stkbtn" id="btnStk">ツケる</button><button id="btnCancel">やめる</button></div>
+<div class="bar">
+  <button id="resign">投了</button>
+  <button id="restart">最初から</button>
+</div>
+<div id="log"></div>
+<div class="note">
+  <b>遊び方</b>: 自分の駒（いちばん上の駒）をクリックすると動けるマスが光ります。敵駒のあるマスでは「取る」か「ツケる（重ねる）」を選べます。手駒はクリックしてから盤に打ちます（「新」: 自分の駒より手前にだけ打てます。自駒に重ねることもできます）。<br>
+  <b>ツケの要点</b>: 重ねられるのは自分と同じ段数以下のタワーまで（入門編は上限2段）。重なった駒は一番上だけが動けます。段数が上がると駒の移動範囲が1マスずつ広がります。帥の上には重ねられません。<br>
+  <b>この実装について</b>: 駒の動きは公式ルールブックの図を読み取って再現しました。勝敗は帥の捕獲・投了・千日手（同一局面4回で引き分け＝再勝負）で判定します。詰みの自動判定はしていないので、帥が狙われたら「王手」と表示してお知らせします。
+</div>
+
+<script>
+"use strict";
+// ===== LOGIC START (from the official Gungi rulebook) =====
+// Board: 81 cells, row 0 = black home side (top), row 8 = white home.
+// A cell holds a stack: array of {side, type}, bottom first.
+// Movement rays [dx, dy, base] are from White's perspective (dy<0 is
+// forward); at tier t a ray reaches base + t - 1 (base 0 = unlimited).
+const KANJI = { sui:"帥", tai:"大", chu:"中", sho:"小", samurai:"侍", yari:"槍",
+  kiba:"馬", shinobi:"忍", toride:"砦", hyo:"兵" };
+const RAYS = {
+  sui: [[-1,-1,1],[0,-1,1],[1,-1,1],[-1,0,1],[1,0,1],[-1,1,1],[0,1,1],[1,1,1]],
+  tai: [[0,-1,0],[0,1,0],[-1,0,0],[1,0,0],[-1,-1,1],[1,-1,1],[-1,1,1],[1,1,1]],
+  chu: [[-1,-1,0],[1,-1,0],[-1,1,0],[1,1,0],[0,-1,1],[0,1,1],[-1,0,1],[1,0,1]],
+  sho: [[0,-1,1],[0,1,1],[-1,0,1],[1,0,1],[-1,-1,1],[1,-1,1]],
+  samurai: [[0,-1,1],[-1,-1,1],[1,-1,1],[0,1,1]],
+  yari: [[0,-1,2],[-1,-1,1],[1,-1,1],[0,1,1]],
+  kiba: [[0,-1,2],[0,1,2],[-1,0,1],[1,0,1]],
+  shinobi: [[-1,-1,2],[1,-1,2],[-1,1,2],[1,1,2]],
+  toride: [[0,-1,1],[-1,0,1],[1,0,1],[-1,1,1],[1,1,1]],
+  hyo: [[0,-1,1],[0,1,1]],
+};
+const CAP = 2; // beginner mode: stacks are at most 2 high
+const HAND_START = { sho:2, yari:2, kiba:2, hyo:1 };
+const SETUP = [
+  // [side, type, row, col]
+  ["W","tai",8,3],["W","sui",8,4],["W","chu",8,5],
+  ["W","shinobi",7,1],["W","yari",7,4],["W","shinobi",7,7],
+  ["W","hyo",6,0],["W","toride",6,2],["W","samurai",6,3],["W","hyo",6,4],
+  ["W","samurai",6,5],["W","toride",6,6],["W","hyo",6,8],
+  ["B","chu",0,3],["B","sui",0,4],["B","tai",0,5],
+  ["B","shinobi",1,1],["B","yari",1,4],["B","shinobi",1,7],
+  ["B","hyo",2,0],["B","toride",2,2],["B","samurai",2,3],["B","hyo",2,4],
+  ["B","samurai",2,5],["B","toride",2,6],["B","hyo",2,8],
+];
+
+function newState(){
+  const board = Array.from({length: 81}, () => []);
+  for (const [side, type, r, c] of SETUP) board[r * 9 + c].push({side, type});
+  return {
+    board,
+    hands: { W: {...HAND_START}, B: {...HAND_START} },
+    turn: "W",
+    winner: null,
+    posCounts: {},
+    moveNo: 0,
+  };
+}
+function topOf(stack){ return stack.length ? stack[stack.length - 1] : null; }
+function other(side){ return side === "W" ? "B" : "W"; }
+
+function boardMovesFrom(st, id){
+  const stack = st.board[id];
+  const piece = topOf(stack);
+  if (!piece) return [];
+  const h = stack.length;
+  const col = id % 9, row = (id / 9) | 0;
+  const flip = piece.side === "B" ? -1 : 1;
+  const out = [];
+  for (const [dx, dy, base] of RAYS[piece.type]){
+    const len = base === 0 ? 8 : base + h - 1;
+    for (let d = 1; d <= len; d++){
+      const nc = col + dx * d, nr = row + dy * flip * d;
+      if (nc < 0 || nc > 8 || nr < 0 || nr > 8) break;
+      const nid = nr * 9 + nc;
+      const tgt = st.board[nid];
+      if (!tgt.length){
+        out.push({kind: "move", from: id, to: nid});
+        continue;
+      }
+      const tTop = topOf(tgt);
+      if (tgt.length <= h){
+        if (tTop.side !== piece.side){
+          out.push({kind: "capture", from: id, to: nid});
+          if (tTop.type !== "sui" && piece.type !== "sui" && tgt.length + 1 <= CAP)
+            out.push({kind: "stack", from: id, to: nid});
+        } else if (tTop.type !== "sui" && piece.type !== "sui" && tgt.length + 1 <= CAP){
+          out.push({kind: "stack", from: id, to: nid});
+        }
+      }
+      break;
+    }
+  }
+  return out;
+}
+
+function dropZoneRows(st, side){
+  // A drop ("arata") must land on your own side of your frontmost piece.
+  let edge = side === "W" ? 9 : -1;
+  for (let id = 0; id < 81; id++){
+    const t = topOf(st.board[id]);
+    if (st.board[id].some(p => p.side === side)){
+      const r = (id / 9) | 0;
+      if (side === "W") edge = Math.min(edge, r); else edge = Math.max(edge, r);
+    }
+  }
+  return edge;
+}
+
+function dropMoves(st, side){
+  const out = [];
+  const edge = dropZoneRows(st, side);
+  for (const type of Object.keys(st.hands[side])){
+    if (!st.hands[side][type]) continue;
+    for (let id = 0; id < 81; id++){
+      const r = (id / 9) | 0;
+      if (side === "W" ? r < edge : r > edge) continue;
+      const tgt = st.board[id];
+      if (!tgt.length){
+        out.push({kind: "drop", type, to: id});
+      } else {
+        const t = topOf(tgt);
+        if (t.side === side && t.type !== "sui" && type !== "sui" && tgt.length + 1 <= CAP)
+          out.push({kind: "dropstack", type, to: id});
+      }
+    }
+  }
+  return out;
+}
+
+function legalMoves(st, side){
+  const out = [];
+  for (let id = 0; id < 81; id++){
+    const t = topOf(st.board[id]);
+    if (t && t.side === side) out.push(...boardMovesFrom(st, id));
+  }
+  out.push(...dropMoves(st, side));
+  return out;
+}
+
+function applyMove(st, mv){
+  let mover = null, capturedSui = false, note = "";
+  if (mv.kind === "drop" || mv.kind === "dropstack"){
+    st.hands[st.turn][mv.type]--;
+    mover = {side: st.turn, type: mv.type};
+    st.board[mv.to].push(mover);
+    note = "新";
+  } else {
+    mover = st.board[mv.from].pop();
+    if (mv.kind === "capture"){
+      const tgt = st.board[mv.to];
+      const kept = tgt.filter(p => p.side === st.turn);
+      if (tgt.some(p => p.type === "sui" && p.side !== st.turn)) capturedSui = true;
+      st.board[mv.to] = kept;
+      st.board[mv.to].push(mover);
+      note = "取り";
+    } else {
+      st.board[mv.to].push(mover);
+      if (mv.kind === "stack") note = "ツケ";
+    }
+  }
+  st.moveNo++;
+  if (capturedSui){
+    st.winner = st.turn;
+    return note;
+  }
+  st.turn = other(st.turn);
+  const key = positionKey(st);
+  st.posCounts[key] = (st.posCounts[key] || 0) + 1;
+  if (st.posCounts[key] >= 4) st.winner = "draw";
+  if (!st.winner && legalMoves(st, st.turn).length === 0) st.winner = other(st.turn);
+  return note;
+}
+
+function positionKey(st){
+  const b = st.board.map(s => s.map(p => p.side + p.type).join(",")).join("/");
+  const h = ["W", "B"].map(s => Object.entries(st.hands[s]).map(([k, v]) => k + v).join(",")).join("/");
+  return st.turn + "|" + b + "|" + h;
+}
+
+function findSui(st, side){
+  for (let id = 0; id < 81; id++)
+    if (st.board[id].some(p => p.type === "sui" && p.side === side)) return id;
+  return -1;
+}
+
+function isAttacked(st, targetId, bySide){
+  for (let id = 0; id < 81; id++){
+    const t = topOf(st.board[id]);
+    if (!t || t.side !== bySide) continue;
+    for (const mv of boardMovesFrom(st, id))
+      if (mv.kind === "capture" && mv.to === targetId) return true;
+  }
+  return false;
+}
+
+function inCheck(st, side){
+  const id = findSui(st, side);
+  return id >= 0 && isAttacked(st, id, other(side));
+}
+
+function notation(st, mv, note){
+  const col = mv.to % 9, row = (mv.to / 9) | 0;
+  const type = mv.kind === "drop" || mv.kind === "dropstack" ? mv.type : null;
+  const h = st.board[mv.to].length;
+  const piece = type || topOf(st.board[mv.to]).type;
+  let s = `${9 - col}-${row + 1}-${h} ${KANJI[piece]}`;
+  if (note === "新") s += "新";
+  return s;
+}
+// ===== LOGIC END =====
+</script>
+<script>
+"use strict";
+// ===== UI =====
+let st = newState();
+let sel = null;         // {from: id} or {hand: type}
+let targets = [];       // moves for the current selection
+let pending = null;     // moves needing a capture/stack choice
+const boardEl = document.getElementById("board");
+const turnEl = document.getElementById("turn");
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+const choiceEl = document.getElementById("choice");
+const logLines = [];
+
+const colsEl = document.getElementById("cols");
+for (let c = 0; c < 9; c++){
+  const s = document.createElement("span");
+  s.textContent = 9 - c;
+  s.style.width = "calc(min(92vw, 504px) / 9)";
+  colsEl.appendChild(s);
+}
+const rowsEl = document.getElementById("rows");
+for (let r = 0; r < 9; r++){
+  const s = document.createElement("span");
+  s.textContent = r + 1;
+  s.style.height = "calc(min(92vw, 504px) / 9)";
+  rowsEl.appendChild(s);
+}
+const cells = [];
+for (let id = 0; id < 81; id++){
+  const d = document.createElement("div");
+  d.className = "cell";
+  d.onclick = () => onCell(id);
+  boardEl.appendChild(d);
+  cells.push(d);
+}
+
+function sideName(s){ return s === "W" ? "白（先手）" : "黒（後手）"; }
+
+function render(){
+  const checkId = !st.winner && inCheck(st, st.turn) ? findSui(st, st.turn) : -1;
+  for (let id = 0; id < 81; id++){
+    const el = cells[id];
+    el.innerHTML = "";
+    el.className = "cell";
+    if (sel && sel.from === id) el.classList.add("sel");
+    if (id === checkId) el.classList.add("check");
+    for (const mv of targets){
+      if (mv.to !== id) continue;
+      el.classList.add(mv.kind === "capture" ? "tgtcap" : mv.kind === "stack" || mv.kind === "dropstack" ? "tgtstk" : "tgt");
+    }
+    const stack = st.board[id];
+    if (!stack.length) continue;
+    const t = topOf(stack);
+    const tok = document.createElement("div");
+    tok.className = "tok " + t.side;
+    const inner = document.createElement("span");
+    inner.textContent = KANJI[t.type];
+    tok.appendChild(inner);
+    if (stack.length > 1){
+      const tier = document.createElement("div");
+      tier.className = "tier";
+      tier.textContent = stack.length;
+      tok.appendChild(tier);
+      const under = document.createElement("div");
+      under.className = "under";
+      under.textContent = "下:" + stack.slice(0, -1).map(p => KANJI[p.type]).join("");
+      el.appendChild(under);
+    }
+    el.appendChild(tok);
+  }
+  for (const s of ["W", "B"]){
+    const box = document.getElementById("hand" + s);
+    box.innerHTML = "";
+    for (const [type, n] of Object.entries(st.hands[s])){
+      const chip = document.createElement("span");
+      chip.className = "chip " + s + (n ? "" : " off") +
+        (sel && sel.hand === type && st.turn === s ? " sel" : "");
+      chip.innerHTML = KANJI[type] + `<span class="cnt">×${n}</span>`;
+      if (n && st.turn === s && !st.winner) chip.onclick = () => onHand(s, type);
+      box.appendChild(chip);
+    }
+    document.getElementById("hand" + s + "box").classList.toggle("active", st.turn === s && !st.winner);
+  }
+  if (st.winner === "draw"){
+    turnEl.textContent = "千日手（同一局面4回）— 引き分け、再勝負です";
+    statusEl.textContent = "";
+  } else if (st.winner){
+    turnEl.textContent = sideName(st.winner) + "の勝ち";
+    statusEl.textContent = st.winner === "W" || st.winner === "B" ? "相手の帥を捕獲しました" : "";
+  } else {
+    turnEl.textContent = sideName(st.turn) + "の番です";
+    statusEl.textContent = checkId >= 0 ? "王手！ 帥が狙われています" : "";
+  }
+  logEl.innerHTML = logLines.join("<br>");
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function clearSelection(){
+  sel = null; targets = []; pending = null;
+  choiceEl.style.display = "none";
+}
+
+function onHand(side, type){
+  if (st.winner || side !== st.turn) return;
+  clearSelection();
+  sel = {hand: type};
+  targets = dropMoves(st, side).filter(m => m.type === type);
+  render();
+}
+
+function onCell(id){
+  if (st.winner) return;
+  const hit = targets.filter(m => m.to === id);
+  if (hit.length === 1){ doMove(hit[0]); return; }
+  if (hit.length > 1){
+    pending = hit;
+    document.getElementById("choicemsg").textContent = "敵駒のタワーがあります:";
+    choiceEl.style.display = "flex";
+    return;
+  }
+  clearSelection();
+  const t = topOf(st.board[id]);
+  if (t && t.side === st.turn){
+    sel = {from: id};
+    targets = boardMovesFrom(st, id);
+  }
+  render();
+}
+
+function doMove(mv){
+  const moverSide = st.turn;
+  const note = applyMove(st, mv);
+  const text = notation(st, mv, note);
+  const no = Math.floor(st.moveNo / 2) + (st.moveNo % 2);
+  logLines.push(`${st.moveNo}. ${moverSide === "W" ? "白" : "黒"} ${text}${note === "取り" ? "（取り）" : ""}`);
+  clearSelection();
+  render();
+}
+
+document.getElementById("btnCap").onclick = () => { if (pending) doMove(pending.find(m => m.kind === "capture")); };
+document.getElementById("btnStk").onclick = () => { if (pending) doMove(pending.find(m => m.kind === "stack")); };
+document.getElementById("btnCancel").onclick = () => { clearSelection(); render(); };
+document.getElementById("resign").onclick = () => {
+  if (st.winner) return;
+  st.winner = other(st.turn);
+  logLines.push(`${sideName(st.turn)}が投了しました`);
+  clearSelection();
+  render();
+};
+document.getElementById("restart").onclick = () => {
+  st = newState();
+  logLines.length = 0;
+  clearSelection();
+  render();
+};
+render();
+</script>
+</body>
+</html>
