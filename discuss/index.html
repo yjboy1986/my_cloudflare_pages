@@ -342,6 +342,14 @@ Groq の追加は実質を変えない運用細則として取り込む。最低
 
 <h2>テーマ2</h2>
 <div class="theme">holmes プロジェクトをどう進めていくべきか</div>
+<div class="card chair">
+<div class="name">テーマ2 決定<span class="via">全3ラウンドで完結</span></div>
+<div class="stmt">オーナー決定（2026-12-01）： 次の移植は B（tomli のパーサ、hukkin/tomli、MIT）を採用する。
+・対象： tomli のパーサ（_parser.py、約700行）。文字単位の走査で文字列インデックスの保証を攻め、toml-test で CPython と差分検証する
+・進め方： Claude の基準と測定リスト（第3ラウンド）を作業仕様のたたき台とする ― 移植中は機能もモジュールも追加しない、datetime は切り捨てて摩擦として記録する、全ての失敗は定義されたエラーであること、所見は6分類で記録する
+・A（lis.py）は後の機会に、C（Brainfuck）は出力エラーの安価な探針として併用できる
+・実施は holmes の作業場（holmes計画）で、オーナーの判断により開始する。本黒板の結論に拘束力はない</div>
+</div>
 
 <h2>テーマ2・第1ラウンド（立場表明）</h2>
 
