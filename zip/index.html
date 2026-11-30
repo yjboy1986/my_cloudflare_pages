@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Zip — 一筆書きパズル</title>
+<style>
+  :root{
+    --ink:#1d2226; --muted:#6b7280; --line:#d7dce1; --accent:#2f7cf6;
+    --path:#2f7cf6; --bad:#e5484d; --cell:#eef1f4; --cp:#ffffff;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
+    background:#f7f8fa; color:var(--ink); display:flex; flex-direction:column; align-items:center;
+    padding:18px 12px 40px;}
+  h1{font-size:22px; margin:4px 0 2px; letter-spacing:.06em;}
+  .sub{color:var(--muted); font-size:13px; margin-bottom:12px; text-align:center; line-height:1.6;}
+  #hud{display:flex; gap:14px; align-items:center; font-size:14px; margin-bottom:10px; flex-wrap:wrap; justify-content:center;}
+  #hud b{font-variant-numeric:tabular-nums;}
+  .bar{display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-bottom:12px;}
+  button{font:inherit; font-size:14px; padding:7px 14px; border-radius:999px; border:1px solid var(--line);
+    background:#fff; cursor:pointer;}
+  button:hover{border-color:#b9c2cc;}
+  button.primary{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600;}
+  select{font:inherit; font-size:14px; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:#fff;}
+  #wrap{position:relative; width:min(92vw,440px); aspect-ratio:1; touch-action:none; user-select:none;}
+  #board{position:absolute; inset:0; display:grid; gap:5px;}
+  .cell{background:var(--cell); border-radius:22%; position:relative;}
+  .cell .num{position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-weight:700; pointer-events:none;}
+  .cell .num span{background:var(--cp); border:2px solid var(--ink); border-radius:50%;
+    width:62%; height:62%; display:flex; align-items:center; justify-content:center;
+    font-size:clamp(13px,4.4vw,20px);}
+  .cell.onpath .num span{border-color:var(--path); color:var(--path);}
+  svg{position:absolute; inset:0; width:100%; height:100%; pointer-events:none;}
+  #msg{min-height:24px; font-size:15px; margin-top:12px; text-align:center;}
+  #msg.win{color:#12805c; font-weight:700;}
+  #msg.err{color:var(--bad);}
+  .note{color:var(--muted); font-size:12px; margin-top:14px; max-width:440px; line-height:1.7; text-align:center;}
+</style>
+</head>
+<body>
+<h1>Zip</h1>
+<div class="sub">数字を順番に通りながら、すべてのマスを一筆で埋めよう。<br>壁は通れません。ドラッグ（またはクリック）で線を引きます。</div>
+<div id="hud">
+  <span>サイズ <select id="size"><option value="5">5×5</option><option value="6" selected>6×6</option><option value="7">7×7</option></select></span>
+  <span>タイム <b id="time">0:00</b></span>
+  <span>埋めたマス <b id="filled">0</b></span>
+  <span>クリア数 <b id="wins">0</b></span>
+</div>
+<div class="bar">
+  <button class="primary" id="new">新しい問題</button>
+  <button id="undo">もどす</button>
+  <button id="reset">リセット</button>
+  <button id="hint">ヒント</button>
+  <button id="solve">答え</button>
+</div>
+<div id="wrap">
+  <div id="board"></div>
+  <svg id="layer" xmlns="http://www.w3.org/2000/svg"></svg>
+</div>
+<div id="msg"></div>
+<div class="note">解がちょうど1つだけになる問題を自動生成しています（7×7 は生成に数秒かかることがあります）。</div>
+
+<script>
+"use strict";
+// ===== LOGIC START (ported from zip_logic.py) =====
+const DIRS = [[1,0],[-1,0],[0,1],[0,-1]];
+function xy(id, n){ return [id % n, Math.floor(id / n)]; }
+function nbrs(id, n){
+  const [x, y] = xy(id, n); const out = [];
+  for (const [dx, dy] of DIRS){
+    const nx = x + dx, ny = y + dy;
+    if (0 <= nx && nx < n && 0 <= ny && ny < n) out.push(ny * n + nx);
+  }
+  return out;
+}
+function ekey(a, b){ return a < b ? a + "_" + b : b + "_" + a; }
+
+function randomHamiltonianPath(n){
+  let path = [];
+  for (let y = 0; y < n; y++){
+    let row = [];
+    for (let x = 0; x < n; x++) row.push(y * n + x);
+    if (y % 2) row.reverse();
+    path = path.concat(row);
+  }
+  const total = n * n;
+  let pos = new Map(path.map((c, i) => [c, i]));
+  for (let k = 0; k < total * 30; k++){
+    if (Math.random() < 0.5){
+      path.reverse();
+      pos = new Map(path.map((c, i) => [c, i]));
+    }
+    const end = path[total - 1];
+    const cands = nbrs(end, n).map(c => pos.get(c)).filter(j => j <= total - 3);
+    if (!cands.length) continue;
+    const j = cands[Math.floor(Math.random() * cands.length)];
+    const tail = path.splice(j + 1).reverse();
+    path = path.concat(tail);
+    pos = new Map(path.map((c, i) => [c, i]));
+  }
+  return path;
+}
+
+function countSolutions(n, cp, walls, limit){
+  const total = n * n;
+  let start = -1, maxCp = 0;
+  for (const [cell, v] of cp){ if (v === 1) start = cell; if (v > maxCp) maxCp = v; }
+  let count = 0;
+  const visited = new Set([start]);
+  let next = 2;
+  function openNbrs(cell){
+    return nbrs(cell, n).filter(nb => !visited.has(nb) && !walls.has(ekey(cell, nb)));
+  }
+  function connectedOk(head){
+    const rest = total - visited.size;
+    if (rest === 0) return true;
+    const seen = new Set(); const stack = [head];
+    while (stack.length){
+      const c = stack.pop();
+      for (const nb of openNbrs(c)) if (!seen.has(nb)){ seen.add(nb); stack.push(nb); }
+    }
+    return seen.size >= rest;
+  }
+  function dfs(head){
+    if (count >= limit) return;
+    if (visited.size === total){ if (next === maxCp + 1) count++; return; }
+    if (!connectedOk(head)) return;
+    for (const nb of openNbrs(head)){
+      const v = cp.get(nb);
+      if (v !== undefined && v !== next) continue;
+      visited.add(nb);
+      if (v !== undefined) next++;
+      dfs(nb);
+      if (v !== undefined) next--;
+      visited.delete(nb);
+      if (count >= limit) return;
+    }
+  }
+  dfs(start);
+  return count;
+}
+
+function generatePuzzle(n){
+  for (let attempt = 0; attempt < 60; attempt++){
+    const sol = randomHamiltonianPath(n);
+    const idx = [0];
+    let i = 4 + Math.floor(Math.random() * 3);
+    while (i < sol.length - 1){ idx.push(i); i += 4 + Math.floor(Math.random() * 3); }
+    const cp = new Map(idx.map((j, k) => [sol[j], k + 1]));
+    const solEdges = new Set();
+    for (let t = 0; t + 1 < sol.length; t++) solEdges.add(ekey(sol[t], sol[t + 1]));
+    const spare = [];
+    for (let c = 0; c < n * n; c++)
+      for (const nb of nbrs(c, n)){
+        const e = ekey(c, nb);
+        if (!solEdges.has(e) && !spare.includes(e)) spare.push(e);
+      }
+    for (let t = spare.length - 1; t > 0; t--){
+      const j = Math.floor(Math.random() * (t + 1));
+      [spare[t], spare[j]] = [spare[j], spare[t]];
+    }
+    const walls = new Set();
+    if (countSolutions(n, cp, walls, 2) === 1) return { cp, walls, sol };
+    let ok = false;
+    for (const e of spare){
+      walls.add(e);
+      if (countSolutions(n, cp, walls, 2) === 1){ ok = true; break; }
+    }
+    if (ok) return { cp, walls, sol };
+  }
+  throw new Error("generation failed");
+}
+
+function validatePath(n, cp, walls, path){
+  const total = n * n;
+  if (path.length !== total || new Set(path).size !== total) return false;
+  let start = -1, maxCp = 0;
+  for (const [cell, v] of cp){ if (v === 1) start = cell; if (v > maxCp) maxCp = v; }
+  if (path[0] !== start) return false;
+  let next = 2;
+  for (let i = 0; i < path.length; i++){
+    const cell = path[i], v = cp.get(cell);
+    if (v !== undefined){
+      if (v === 1){ if (i !== 0) return false; }
+      else if (v === next) next++;
+      else return false;
+    }
+    if (i){
+      const p = path[i - 1];
+      const [x1, y1] = xy(p, n), [x2, y2] = xy(cell, n);
+      if (Math.abs(x1 - x2) + Math.abs(y1 - y2) !== 1) return false;
+      if (walls.has(ekey(p, cell))) return false;
+    }
+  }
+  return next === maxCp + 1;
+}
+// ===== LOGIC END =====
+
+// ===== GAME =====
+const boardEl = document.getElementById("board");
+const svg = document.getElementById("layer");
+const msgEl = document.getElementById("msg");
+const timeEl = document.getElementById("time");
+const filledEl = document.getElementById("filled");
+const winsEl = document.getElementById("wins");
+let N = 6, CP = new Map(), WALLS = new Set(), SOL = [];
+let path = [], dragging = false, won = false;
+let startAt = null, timerId = null, wins = 0;
+
+function cellCenter(id){
+  const step = 100 / N;
+  const [x, y] = xy(id, N);
+  return [(x + 0.5) * step, (y + 0.5) * step];
+}
+function nextExpected(){
+  let nxt = 2;
+  for (const c of path){ const v = CP.get(c); if (v !== undefined && v === nxt) nxt++; }
+  return nxt;
+}
+function canExtend(cell){
+  if (won) return false;
+  if (!path.length) return CP.get(cell) === 1;
+  if (path.includes(cell)) return false;
+  const head = path[path.length - 1];
+  const [x1, y1] = xy(head, N), [x2, y2] = xy(cell, N);
+  if (Math.abs(x1 - x2) + Math.abs(y1 - y2) !== 1) return false;
+  if (WALLS.has(ekey(head, cell))) return false;
+  const v = CP.get(cell);
+  if (v !== undefined && v !== nextExpected()) return false;
+  return true;
+}
+function tryExtend(cell){
+  if (path.length >= 2 && cell === path[path.length - 2]){ path.pop(); render(); return; }
+  if (canExtend(cell)){
+    path.push(cell);
+    if (!startAt){ startAt = Date.now(); startTimer(); }
+    render();
+    if (path.length === N * N && validatePath(N, CP, WALLS, path)){
+      won = true; wins++; winsEl.textContent = wins;
+      stopTimer();
+      msgEl.textContent = "🎉 クリア！ お見事です";
+      msgEl.className = "win";
+    }
+  }
+}
+function render(){
+  boardEl.style.gridTemplateColumns = `repeat(${N}, 1fr)`;
+  boardEl.innerHTML = "";
+  const onpath = new Set(path);
+  for (let id = 0; id < N * N; id++){
+    const d = document.createElement("div");
+    d.className = "cell" + (onpath.has(id) ? " onpath" : "");
+    d.dataset.id = id;
+    const v = CP.get(id);
+    if (v !== undefined){
+      const num = document.createElement("div");
+      num.className = "num";
+      num.innerHTML = `<span>${v}</span>`;
+      d.appendChild(num);
+    }
+    boardEl.appendChild(d);
+  }
+  const step = 100 / N;
+  let s = "";
+  if (path.length > 1){
+    const pts = path.map(id => cellCenter(id).join(",")).join(" ");
+    s += `<polyline points="${pts}" fill="none" stroke="var(--path)" stroke-width="${step * 0.34}"
+      stroke-linejoin="round" stroke-linecap="round" opacity="0.85"/>`;
+  }
+  for (const id of path){
+    const [cx, cy] = cellCenter(id);
+    s += `<circle cx="${cx}" cy="${cy}" r="${step * 0.17}" fill="var(--path)"/>`;
+  }
+  if (path.length){
+    const [hx, hy] = cellCenter(path[path.length - 1]);
+    s += `<circle cx="${hx}" cy="${hy}" r="${step * 0.24}" fill="none" stroke="var(--path)" stroke-width="1.2"/>`;
+  }
+  for (const e of WALLS){
+    const [a, b] = e.split("_").map(Number);
+    const [ax, ay] = xy(a, N), [bx, by] = xy(b, N);
+    let x1, y1, x2, y2;
+    if (ay === by){ // vertical wall between left/right cells
+      const wx = Math.max(ax, bx) * step;
+      y1 = ay * step + step * 0.08; y2 = (ay + 1) * step - step * 0.08; x1 = x2 = wx;
+    } else { // horizontal wall
+      const wy = Math.max(ay, by) * step;
+      x1 = ax * step + step * 0.08; x2 = (ax + 1) * step - step * 0.08; y1 = y2 = wy;
+    }
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1d2226" stroke-width="1.6" stroke-linecap="round"/>`;
+  }
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.innerHTML = s;
+  filledEl.textContent = path.length;
+}
+function cellFromEvent(e){
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  if (!el) return null;
+  const cell = el.closest(".cell");
+  return cell ? Number(cell.dataset.id) : null;
+}
+const wrap = document.getElementById("wrap");
+wrap.addEventListener("pointerdown", e => {
+  const id = cellFromEvent(e);
+  if (id === null) return;
+  dragging = true;
+  wrap.setPointerCapture(e.pointerId);
+  if (!path.length || CP.get(id) === 1 && path[0] !== id){ path = []; }
+  tryExtend(id);
+  e.preventDefault();
+});
+wrap.addEventListener("pointermove", e => {
+  if (!dragging) return;
+  const id = cellFromEvent(e);
+  if (id !== null) tryExtend(id);
+});
+wrap.addEventListener("pointerup", () => dragging = false);
+wrap.addEventListener("pointercancel", () => dragging = false);
+
+function startTimer(){
+  stopTimer();
+  timerId = setInterval(() => {
+    const s = Math.floor((Date.now() - startAt) / 1000);
+    timeEl.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }, 500);
+}
+function stopTimer(){ if (timerId){ clearInterval(timerId); timerId = null; } }
+
+function newGame(){
+  N = Number(document.getElementById("size").value);
+  msgEl.textContent = "生成中…"; msgEl.className = "";
+  setTimeout(() => {
+    const p = generatePuzzle(N);
+    CP = p.cp; WALLS = p.walls; SOL = p.sol;
+    path = []; won = false; startAt = null; stopTimer();
+    timeEl.textContent = "0:00";
+    msgEl.textContent = "";
+    render();
+  }, 30);
+}
+document.getElementById("new").onclick = newGame;
+document.getElementById("size").onchange = newGame;
+document.getElementById("undo").onclick = () => { if (!won && path.length){ path.pop(); render(); } };
+document.getElementById("reset").onclick = () => { if (!won){ path = []; render(); } };
+document.getElementById("hint").onclick = () => {
+  if (won || !SOL.length) return;
+  // find longest matching prefix with the solution, then extend one step
+  let i = 0;
+  while (i < path.length && path[i] === SOL[i]) i++;
+  if (i < path.length){ msgEl.textContent = "ヒント: いまの線の途中から答えとずれています"; msgEl.className = "err"; return; }
+  path = SOL.slice(0, i + 1);
+  if (!startAt){ startAt = Date.now(); startTimer(); }
+  msgEl.textContent = ""; render();
+};
+document.getElementById("solve").onclick = () => {
+  path = SOL.slice(); won = true; stopTimer();
+  msgEl.textContent = "答えを表示しました"; msgEl.className = "";
+  render();
+};
+newGame();
+</script>
+</body>
+</html>
