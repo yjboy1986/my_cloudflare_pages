@@ -36,6 +36,7 @@
   #msg{min-height:24px; font-size:15px; margin-top:12px; text-align:center;}
   #msg.win{color:#12805c; font-weight:700;}
   #msg.err{color:var(--bad);}
+  #gennote{color:var(--muted); font-size:12px; margin-top:6px; text-align:center; min-height:16px;}
   .note{color:var(--muted); font-size:12px; margin-top:14px; max-width:440px; line-height:1.7; text-align:center;}
 </style>
 </head>
@@ -61,8 +62,10 @@
   <svg id="layer" xmlns="http://www.w3.org/2000/svg"></svg>
 </div>
 <div id="msg"></div>
-<div class="note">解がちょうど1つだけになる問題を自動生成しています。難易度は数字の間隔と壁の量で変わります（激むず・7×7 は生成に時間がかかることがあります）。</div>
+<div class="note">解がちょうど1つだけになる問題を自動生成しています。難易度は数字の間隔と壁の量で変わります。</div>
+<div id="gennote"></div>
 
+<script src="wasi-shim.js"></script>
 <script>
 "use strict";
 // ===== LOGIC START (ported from zip_logic.py) =====
@@ -431,18 +434,57 @@ function startTimer(){
 }
 function stopTimer(){ if (timerId){ clearInterval(timerId); timerId = null; } }
 
-function newGame(){
+// ===== holmes-wasm generator (fallback: the JS generatePuzzle) =====
+let wasmBytes = null, wasmFailed = false, gameSeq = 0;
+const genNoteEl = document.getElementById("gennote");
+async function loadWasm(){
+  try {
+    const res = await fetch("zipgen.wasm.b64");
+    if (!res.ok) throw new Error("fetch failed");
+    const b64 = (await res.text()).replace(/\s+/g, "");
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (bytes[0] !== 0 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) throw new Error("bad wasm");
+    wasmBytes = bytes;
+  } catch (e) { wasmFailed = true; }
+}
+async function puzzleFromWasm(n, diff){
+  const seed = (Date.now() % 2000000000) + 1;
+  const out = await runWasiProgram(wasmBytes, ["zipgen.wasm", String(n), diff, String(seed)]);
+  const lines = out.trim().split("\n").filter(s => s.startsWith("["));
+  if (lines.length !== 3) throw new Error("bad wasm output");
+  const cpList = JSON.parse(lines[0]);
+  const wallIds = JSON.parse(lines[1]);
+  const sol = JSON.parse(lines[2]);
+  const total = n * n;
+  const cp = new Map(), walls = new Set();
+  cpList.forEach((v, c) => { if (v) cp.set(c, v); });
+  for (const e of wallIds) walls.add(ekey(Math.floor(e / total), e % total));
+  if (sol.length !== total || !cp.size) throw new Error("bad puzzle");
+  return { cp, walls, sol };
+}
+async function newGame(){
   N = Number(document.getElementById("size").value);
   const diff = document.getElementById("diff").value;
+  const seq = ++gameSeq;
   msgEl.textContent = "生成中…"; msgEl.className = "";
-  setTimeout(() => {
-    const p = generatePuzzle(N, diff);
-    CP = p.cp; WALLS = p.walls; SOL = p.sol;
-    path = []; won = false; startAt = null; stopTimer();
-    timeEl.textContent = "0:00";
-    msgEl.textContent = "";
-    render();
-  }, 30);
+  if (!wasmBytes && !wasmFailed) await loadWasm();
+  await new Promise(r => setTimeout(r, 30));
+  if (seq !== gameSeq) return;
+  let p = null, engine = "JS";
+  if (wasmBytes){
+    try { p = await puzzleFromWasm(N, diff); engine = "holmes-wasm"; }
+    catch (e) { p = null; }
+  }
+  if (seq !== gameSeq) return;
+  if (!p) p = generatePuzzle(N, diff);
+  CP = p.cp; WALLS = p.walls; SOL = p.sol;
+  path = []; won = false; startAt = null; stopTimer();
+  timeEl.textContent = "0:00";
+  msgEl.textContent = "";
+  genNoteEl.textContent = "問題生成: " + engine + (engine === "JS" ? "（フォールバック）" : "");
+  render();
 }
 document.getElementById("new").onclick = newGame;
 document.getElementById("size").onchange = newGame;
