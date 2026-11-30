@@ -44,7 +44,7 @@
 <div class="sub">数字を順番に通りながら、すべてのマスを一筆で埋めよう。<br>一番大きい数字がゴールで、線はそのマスで終わります。壁は通れません。ドラッグ（またはクリック）で線を引きます。</div>
 <div id="hud">
   <span>サイズ <select id="size"><option value="5">5×5</option><option value="6" selected>6×6</option><option value="7">7×7</option></select></span>
-  <span>難易度 <select id="diff"><option value="easy">かんたん</option><option value="normal" selected>ふつう</option><option value="hard">むずかしい</option></select></span>
+  <span>難易度 <select id="diff"><option value="easy">かんたん</option><option value="normal" selected>ふつう</option><option value="hard">むずかしい</option><option value="expert">激むず</option></select></span>
   <span>タイム <b id="time">0:00</b></span>
   <span>埋めたマス <b id="filled">0</b></span>
   <span>クリア数 <b id="wins">0</b></span>
@@ -61,7 +61,7 @@
   <svg id="layer" xmlns="http://www.w3.org/2000/svg"></svg>
 </div>
 <div id="msg"></div>
-<div class="note">解がちょうど1つだけになる問題を自動生成しています。難易度は数字の間隔と壁の量で変わります（むずかしい・7×7 は生成に少し時間がかかることがあります）。</div>
+<div class="note">解がちょうど1つだけになる問題を自動生成しています。難易度は数字の間隔と壁の量で変わります（激むず・7×7 は生成に時間がかかることがあります）。</div>
 
 <script>
 "use strict";
@@ -151,11 +151,12 @@ function countSolutions(n, cp, walls, limit){
 // wallFloor is the share of spare edges to stop removing at, so
 // easy keeps more corridor walls and hard opens the board up.
 const DIFFS = {
-  easy:   { lo: 3, hi: 5,  minLong: 0,    wallFloor: 0.45, attempts: 60 },
-  normal: { lo: 5, hi: 8,  minLong: 0,    wallFloor: 0.25, attempts: 60 },
-  hard:   { lo: 7, hi: 12, minLong: null, wallFloor: 0.0,  attempts: 120 },
+  easy:   { lo: 3, hi: 5,  minLong: 0,    wallFloor: 0.45, attempts: 60,  trials: {} },
+  normal: { lo: 5, hi: 8,  minLong: 0,    wallFloor: 0.25, attempts: 60,  trials: {} },
+  hard:   { lo: 9, hi: 15, minLong: null, wallFloor: 0.0,  attempts: 200, trials: { 5: 6, 6: 5, 7: 1 } },
+  expert: { lo: 11, hi: 18, minLong: null, wallFloor: 0.0, attempts: 300, trials: { 5: 12, 6: 8, 7: 1 } },
 };
-const MIN_LONG = { 5: 8, 6: 10, 7: 12 };
+const MIN_LONG = { hard: { 5: 11, 6: 13, 7: 15 }, expert: { 5: 13, 6: 16, 7: 18 } };
 
 function placeCheckpoints(sol, lo, hi){
   const idx = [0];
@@ -171,13 +172,64 @@ function longestGap(idx){
   return m;
 }
 
-function generatePuzzle(n, diff){
-  const spec = DIFFS[diff] || DIFFS.normal;
-  const minLong = spec.minLong === null ? (MIN_LONG[n] || 10) : spec.minLong;
-  for (let attempt = 0; attempt < spec.attempts; attempt++){
+function branchSurvives(n, cp, walls, visited, head, nextCp, maxCp, depth, budget){
+  const total = n * n;
+  if (depth === 0 || visited.size === total) return true;
+  if (budget.v <= 0) return true;
+  budget.v--;
+  const seen = new Set(); const stack = [head];
+  while (stack.length){
+    const c = stack.pop();
+    for (const nb of nbrs(c, n))
+      if (!visited.has(nb) && !seen.has(nb) && !walls.has(ekey(c, nb))){ seen.add(nb); stack.push(nb); }
+  }
+  if (seen.size < total - visited.size) return false;
+  for (const nb of nbrs(head, n)){
+    if (visited.has(nb) || walls.has(ekey(head, nb))) continue;
+    const v = cp.get(nb);
+    if (v !== undefined && v !== nextCp) continue;
+    if (v === maxCp && visited.size !== total - 1) continue;
+    visited.add(nb);
+    const ok = branchSurvives(n, cp, walls, visited, nb,
+      nextCp + (v !== undefined ? 1 : 0), maxCp, depth - 1, budget);
+    visited.delete(nb);
+    if (ok) return true;
+  }
+  return false;
+}
+
+// Human-difficulty proxy: walk the solution and count, at each step,
+// the alternative moves that are legal AND survive a bounded
+// lookahead. A puzzle that plays itself scores near zero.
+function difficultyScore(n, cp, walls, sol){
+  let maxCp = 0;
+  for (const v of cp.values()) if (v > maxCp) maxCp = v;
+  const total = n * n;
+  const visited = new Set([sol[0]]);
+  let nextCp = 2, score = 0;
+  for (let i = 0; i + 1 < sol.length; i++){
+    const head = sol[i];
+    for (const nb of nbrs(head, n)){
+      if (nb === sol[i + 1] || visited.has(nb)) continue;
+      if (walls.has(ekey(head, nb))) continue;
+      const v = cp.get(nb);
+      if (v !== undefined && v !== nextCp) continue;
+      if (v === maxCp && visited.size !== total - 1) continue;
+      visited.add(nb);
+      if (branchSurvives(n, cp, walls, visited, nb,
+          nextCp + (v !== undefined ? 1 : 0), maxCp, 8, { v: 300 })) score++;
+      visited.delete(nb);
+    }
+    visited.add(sol[i + 1]);
+    if (cp.get(sol[i + 1]) !== undefined) nextCp++;
+  }
+  return score;
+}
+
+function generateOnce(n, spec, minLong){
     const sol = randomHamiltonianPath(n);
     const idx = placeCheckpoints(sol, spec.lo, spec.hi);
-    if (longestGap(idx) < minLong) continue;
+    if (longestGap(idx) < minLong) return null;
     const cp = new Map(idx.map((j, k) => [sol[j], k + 1]));
     const solEdges = new Set();
     for (let t = 0; t + 1 < sol.length; t++) solEdges.add(ekey(sol[t], sol[t + 1]));
@@ -202,7 +254,24 @@ function generatePuzzle(n, diff){
       if (countSolutions(n, cp, walls, 2) !== 1) walls.add(e);
     }
     return { cp, walls, sol };
+}
+
+// Harder levels generate several candidates and keep the one with
+// the highest difficultyScore.
+function generatePuzzle(n, diff){
+  const spec = DIFFS[diff] || DIFFS.normal;
+  const minLong = spec.minLong === null ? ((MIN_LONG[diff] || {})[n] || 12) : spec.minLong;
+  const trials = spec.trials[n] || 1;
+  let best = null, bestScore = -1, found = 0;
+  for (let attempt = 0; attempt < spec.attempts; attempt++){
+    const cand = generateOnce(n, spec, minLong);
+    if (!cand) continue;
+    if (trials <= 1) return cand;
+    const s = difficultyScore(n, cand.cp, cand.walls, cand.sol);
+    if (s > bestScore){ best = cand; bestScore = s; }
+    if (++found >= trials) break;
   }
+  if (best) return best;
   throw new Error("generation failed");
 }
 
