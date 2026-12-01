@@ -63,10 +63,14 @@
 </head>
 <body>
 <h1>軍儀</h1>
-<div class="sub">入門編（推奨初期配置①・特殊駒なし・ツケは2段まで・帥ツケなし）で遊ぶ2人対戦版です。<br>
+<div class="sub">入門編（推奨初期配置①・特殊駒なし・ツケは2段まで・帥ツケなし）です。「AI対戦」では黒を軍儀君が指します。<br>
 相手の「帥」を先に捕獲した方が勝ち。駒は取る代わりに重ねる（ツケる）こともできます。</div>
 <div id="turn"></div>
 <div id="status"></div>
+<div class="bar" id="modebar">
+  <button id="modeAi" class="primary">AI対戦（黒＝軍儀君）</button>
+  <button id="mode2p">2人対戦</button>
+</div>
 <div id="cols"></div>
 <div id="boardwrap">
   <div id="rows"></div>
@@ -302,6 +306,9 @@ const statusEl = document.getElementById("status");
 const logEl = document.getElementById("log");
 const choiceEl = document.getElementById("choice");
 const logLines = [];
+let mode = "ai";        // "ai": black is played by 軍儀君 / "2p": two humans
+let thinking = false;
+let cpuTimer = null;
 
 const colsEl = document.getElementById("cols");
 for (let c = 0; c < 9; c++){
@@ -380,8 +387,10 @@ function render(){
     turnEl.textContent = sideName(st.winner) + "の勝ち";
     statusEl.textContent = st.winner === "W" || st.winner === "B" ? "相手の帥を捕獲しました" : "";
   } else {
-    turnEl.textContent = sideName(st.turn) + "の番です";
-    statusEl.textContent = checkId >= 0 ? "王手！ 帥が狙われています" : "";
+    const who = mode === "ai" && st.turn === "B" ? "黒（軍儀君）" : sideName(st.turn);
+    turnEl.textContent = who + "の番です";
+    statusEl.textContent = thinking ? "軍儀君が考え中…" :
+      checkId >= 0 ? "王手！ 帥が狙われています" : "";
   }
   logEl.innerHTML = logLines.join("<br>");
   logEl.scrollTop = logEl.scrollHeight;
@@ -393,7 +402,7 @@ function clearSelection(){
 }
 
 function onHand(side, type){
-  if (st.winner || side !== st.turn) return;
+  if (st.winner || side !== st.turn || (mode === "ai" && side === "B")) return;
   clearSelection();
   sel = {hand: type};
   targets = dropMoves(st, side).filter(m => m.type === type);
@@ -401,7 +410,8 @@ function onHand(side, type){
 }
 
 function onCell(id){
-  if (st.winner) return;
+  if (st.winner || thinking) return;
+  if (mode === "ai" && st.turn === "B") return;
   const hit = targets.filter(m => m.to === id);
   if (hit.length === 1){ doMove(hit[0]); return; }
   if (hit.length > 1){
@@ -427,6 +437,7 @@ function doMove(mv){
   logLines.push(`${st.moveNo}. ${moverSide === "W" ? "白" : "黒"} ${text}${note === "取り" ? "（取り）" : ""}`);
   clearSelection();
   render();
+  maybeCpu();
 }
 
 document.getElementById("btnCap").onclick = () => { if (pending) doMove(pending.find(m => m.kind === "capture")); };
@@ -434,17 +445,115 @@ document.getElementById("btnStk").onclick = () => { if (pending) doMove(pending.
 document.getElementById("btnCancel").onclick = () => { clearSelection(); render(); };
 document.getElementById("resign").onclick = () => {
   if (st.winner) return;
-  st.winner = other(st.turn);
-  logLines.push(`${sideName(st.turn)}が投了しました`);
+  if (cpuTimer){ clearTimeout(cpuTimer); cpuTimer = null; }
+  thinking = false;
+  const loser = mode === "ai" ? "W" : st.turn;
+  st.winner = other(loser);
+  logLines.push(`${sideName(loser)}が投了しました`);
   clearSelection();
   render();
 };
 document.getElementById("restart").onclick = () => {
+  if (cpuTimer){ clearTimeout(cpuTimer); cpuTimer = null; }
+  thinking = false;
   st = newState();
   logLines.length = 0;
   clearSelection();
   render();
 };
+
+// ===== CPU (軍儀君): depth-2 search over the shared logic =====
+const VAL = { sui:100000, tai:520, chu:420, shinobi:320, samurai:300,
+  toride:280, kiba:250, yari:230, sho:190, hyo:130 };
+
+function cloneState(s){
+  return {
+    board: s.board.map(stack => stack.map(p => ({side: p.side, type: p.type}))),
+    hands: { W: {...s.hands.W}, B: {...s.hands.B} },
+    turn: s.turn, winner: s.winner,
+    posCounts: {...s.posCounts}, moveNo: s.moveNo,
+  };
+}
+
+function evalFor(s, side){
+  let score = 0;
+  for (const stack of s.board){
+    const h = stack.length;
+    for (let i = 0; i < h; i++){
+      const p = stack[i];
+      const v = i === h - 1 ? VAL[p.type] * (1 + 0.3 * (h - 1)) : VAL[p.type] * 0.35;
+      score += p.side === side ? v : -v;
+    }
+  }
+  for (const sd of ["W", "B"])
+    for (const [t, n] of Object.entries(s.hands[sd]))
+      score += (sd === side ? 1 : -1) * VAL[t] * 0.85 * n;
+  return score;
+}
+
+function replyWorst(s1){
+  const replies = legalMoves(s1, "W");
+  if (!replies.length) return evalFor(s1, "B");
+  let worst = Infinity;
+  for (const rp of replies){
+    const s2 = cloneState(s1);
+    applyMove(s2, rp);
+    let v;
+    if (s2.winner === "W") v = -1e9;
+    else if (s2.winner === "B") v = 1e9;
+    else if (s2.winner === "draw") v = 0;
+    else v = evalFor(s2, "B");
+    if (v < worst) worst = v;
+    if (worst <= -1e8) break; // white has a winning reply; settled
+  }
+  return worst;
+}
+
+function chooseCpuMove(s){
+  const moves = legalMoves(s, "B");
+  if (!moves.length) return null;
+  let bestRaw = -Infinity;
+  const scored = [];
+  for (const mv of moves){
+    const s1 = cloneState(s);
+    applyMove(s1, mv);
+    let raw;
+    if (s1.winner === "B") raw = 1e9;
+    else if (s1.winner === "draw") raw = 0;
+    else if (s1.winner) raw = -1e9;
+    else raw = replyWorst(s1);
+    scored.push({mv, raw});
+    if (raw > bestRaw) bestRaw = raw;
+  }
+  const near = scored.filter(x => x.raw >= bestRaw - 25);
+  return near[(Math.random() * near.length) | 0].mv;
+}
+
+function maybeCpu(){
+  if (mode !== "ai" || st.winner || st.turn !== "B") return;
+  thinking = true;
+  render();
+  cpuTimer = setTimeout(() => {
+    cpuTimer = null;
+    thinking = false;
+    const mv = chooseCpuMove(st);
+    if (mv) doMove(mv); else render();
+  }, 600);
+}
+
+function setMode(m){
+  if (cpuTimer){ clearTimeout(cpuTimer); cpuTimer = null; }
+  thinking = false;
+  mode = m;
+  st = newState();
+  logLines.length = 0;
+  clearSelection();
+  document.getElementById("modeAi").classList.toggle("primary", mode === "ai");
+  document.getElementById("mode2p").classList.toggle("primary", mode === "2p");
+  render();
+}
+document.getElementById("modeAi").onclick = () => setMode("ai");
+document.getElementById("mode2p").onclick = () => setMode("2p");
 render();
 </script>
 </body>
