@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Tango — 太陽と月のパズル</title>
+<style>
+  :root{
+    --ink:#1d2226; --muted:#6b7280; --line:#d7dce1; --accent:#2f7cf6;
+    --bad:#e5484d; --cell:#eef1f4; --given:#e9e2cf; --sun:#f59e0b; --moon:#6366f1;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
+    background:#f7f8fa; color:var(--ink); display:flex; flex-direction:column; align-items:center;
+    padding:18px 12px 40px;}
+  h1{font-size:22px; margin:4px 0 2px; letter-spacing:.06em;}
+  .sub{color:var(--muted); font-size:13px; margin-bottom:12px; text-align:center; line-height:1.6;}
+  #hud{display:flex; gap:14px; align-items:center; font-size:14px; margin-bottom:10px; flex-wrap:wrap; justify-content:center;}
+  #hud b{font-variant-numeric:tabular-nums;}
+  .bar{display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-bottom:12px;}
+  button{font:inherit; font-size:14px; padding:7px 14px; border-radius:999px; border:1px solid var(--line);
+    background:#fff; cursor:pointer;}
+  button:hover{border-color:#b9c2cc;}
+  button.primary{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600;}
+  select{font:inherit; font-size:14px; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:#fff;}
+  #board{display:grid; width:min(92vw,440px); aspect-ratio:1; user-select:none;
+    grid-template-columns:1fr 20px 1fr 20px 1fr 20px 1fr 20px 1fr 20px 1fr;
+    grid-template-rows:1fr 20px 1fr 20px 1fr 20px 1fr 20px 1fr 20px 1fr;}
+  .cell{background:var(--cell); border-radius:18%; display:flex; align-items:center; justify-content:center;
+    font-size:clamp(22px,7.5vw,38px); cursor:pointer; line-height:1;}
+  .cell.given{background:var(--given); cursor:default;}
+  .cell.bad{outline:3px dashed var(--bad); outline-offset:-3px;}
+  .cell .sun{color:var(--sun);}
+  .cell .moon{color:var(--moon);}
+  .sign{display:flex; align-items:center; justify-content:center; pointer-events:none;}
+  .sign span{background:#fff; border:1.5px solid var(--ink); border-radius:50%;
+    width:19px; height:19px; display:flex; align-items:center; justify-content:center;
+    font-size:12px; font-weight:700; line-height:1;}
+  #msg{min-height:24px; font-size:15px; margin-top:12px; text-align:center;}
+  #msg.win{color:#12805c; font-weight:700;}
+  #msg.err{color:var(--bad);}
+  .note{color:var(--muted); font-size:12px; margin-top:14px; max-width:440px; line-height:1.7; text-align:center;}
+</style>
+</head>
+<body>
+<h1>Tango</h1>
+<div class="sub">太陽と月で6×6を埋めよう。各行・各列に太陽と月が3つずつ、<br>同じ記号がタテヨコに3つ並んではいけません。＝は同じ、×は反対。マスをクリックして切り替えます。</div>
+<div id="hud">
+  <span>難易度 <select id="diff"><option value="easy">かんたん</option><option value="normal" selected>ふつう</option><option value="hard">むずかしい</option></select></span>
+  <span>タイム <b id="time">0:00</b></span>
+  <span>クリア数 <b id="wins">0</b></span>
+</div>
+<div class="bar">
+  <button class="primary" id="new">新しい問題</button>
+  <button id="hint">ヒント</button>
+  <button id="reset">リセット</button>
+  <button id="solve">答え</button>
+</div>
+<div id="board"></div>
+<div id="msg"></div>
+<div class="note">ルール: ①各行・各列に太陽☀と月🌙がちょうど3つずつ ②同じ記号がタテヨコに3つ連続しない ③＝で結ばれた2マスは同じ記号、×で結ばれた2マスは反対の記号。色のついたマスは最初から決まっているヒントです。問題は必ず1通りだけに解けます。</div>
+<script>
+"use strict";
+// ===== Tango core logic (JS port of tango_logic.py) =====
+const N = 6, EMPTY = -1, SUN = 0, MOON = 1, EQ = 1, NE = 2;
+
+function lineOk(vals){
+  for(const v of [SUN, MOON]){
+    if(vals.filter(x => x === v).length > 3) return false;
+  }
+  for(let i = 0; i < vals.length - 2; i++){
+    const a = vals[i], b = vals[i+1], c = vals[i+2];
+    if(a !== EMPTY && a === b && b === c) return false;
+  }
+  return true;
+}
+function signOk(a, b, sign){
+  if(sign === 0 || a === EMPTY || b === EMPTY) return true;
+  return sign === EQ ? a === b : a !== b;
+}
+function placementOk(g, hs, vs, r, c, v){
+  const row = [], col = [];
+  for(let j = 0; j < N; j++) row.push(j === c ? v : g[r][j]);
+  for(let i = 0; i < N; i++) col.push(i === r ? v : g[i][c]);
+  if(!lineOk(row) || !lineOk(col)) return false;
+  if(c > 0 && !signOk(v, g[r][c-1], hs[r][c-1])) return false;
+  if(c < N-1 && !signOk(v, g[r][c+1], hs[r][c])) return false;
+  if(r > 0 && !signOk(v, g[r-1][c], vs[r-1][c])) return false;
+  if(r < N-1 && !signOk(v, g[r+1][c], vs[r][c])) return false;
+  return true;
+}
+function search(g, hs, vs, limit, stats, keep){
+  let found = 0;
+  function dfs(){
+    if(found >= limit) return;
+    if(stats) stats.nodes++;
+    let spot = null;
+    outer:
+    for(let r = 0; r < N; r++) for(let c = 0; c < N; c++)
+      if(g[r][c] === EMPTY){ spot = [r, c]; break outer; }
+    if(!spot){
+      found++;
+      if(keep && !keep.length) keep.push(g.map(row => row.slice()));
+      return;
+    }
+    const [r, c] = spot;
+    for(const v of [SUN, MOON]){
+      if(placementOk(g, hs, vs, r, c, v)){
+        g[r][c] = v; dfs(); g[r][c] = EMPTY;
+        if(found >= limit) return;
+      }
+    }
+  }
+  dfs();
+  return found;
+}
+function countSolutions(grid, hs, vs, limit = 2, stats = null){
+  const work = grid.map(row => row.slice());
+  return search(work, hs, vs, limit, stats, null);
+}
+function violations(g, hs, vs){
+  const bad = new Set();
+  const lines = [];
+  for(let r = 0; r < N; r++) lines.push(Array.from({length: N}, (_, c) => [r, c]));
+  for(let c = 0; c < N; c++) lines.push(Array.from({length: N}, (_, r) => [r, c]));
+  for(const line of lines){
+    const vals = line.map(([r, c]) => g[r][c]);
+    for(const v of [SUN, MOON])
+      if(vals.filter(x => x === v).length >= 4)
+        line.forEach(([r, c], i) => { if(vals[i] === v) bad.add(r + "," + c); });
+    for(let i = 0; i < N - 2; i++){
+      const a = vals[i], b = vals[i+1], cc = vals[i+2];
+      if(a !== EMPTY && a === b && b === cc)
+        [i, i+1, i+2].forEach(k => bad.add(line[k][0] + "," + line[k][1]));
+    }
+  }
+  for(let r = 0; r < N; r++) for(let c = 0; c < N-1; c++)
+    if(!signOk(g[r][c], g[r][c+1], hs[r][c])){ bad.add(r+","+c); bad.add(r+","+(c+1)); }
+  for(let r = 0; r < N-1; r++) for(let c = 0; c < N; c++)
+    if(!signOk(g[r][c], g[r+1][c], vs[r][c])){ bad.add(r+","+c); bad.add((r+1)+","+c); }
+  return bad;
+}
+function randomSolution(){
+  const g = Array.from({length: N}, () => Array(N).fill(EMPTY));
+  const zh = Array.from({length: N}, () => Array(N-1).fill(0));
+  const zv = Array.from({length: N-1}, () => Array(N).fill(0));
+  function dfs(pos){
+    if(pos === N * N) return true;
+    const r = Math.floor(pos / N), c = pos % N;
+    const vals = Math.random() < 0.5 ? [SUN, MOON] : [MOON, SUN];
+    for(const v of vals){
+      if(placementOk(g, zh, zv, r, c, v)){
+        g[r][c] = v;
+        if(dfs(pos + 1)) return true;
+        g[r][c] = EMPTY;
+      }
+    }
+    return false;
+  }
+  dfs(0);
+  return g;
+}
+const DIFFS = {
+  easy:   {signs: 9,  signsFloor: 7,  givensFloor: 12, trials: 1},
+  normal: {signs: 12, signsFloor: 9,  givensFloor: 8,  trials: 3},
+  hard:   {signs: 15, signsFloor: 12, givensFloor: 4,  trials: 6},
+};
+function shuffled(arr){
+  const a = arr.slice();
+  for(let i = a.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function sampleSigns(sol, count){
+  const edges = [];
+  for(let r = 0; r < N; r++) for(let c = 0; c < N-1; c++) edges.push(["h", r, c]);
+  for(let r = 0; r < N-1; r++) for(let c = 0; c < N; c++) edges.push(["v", r, c]);
+  const hs = Array.from({length: N}, () => Array(N-1).fill(0));
+  const vs = Array.from({length: N-1}, () => Array(N).fill(0));
+  for(const [kind, r, c] of shuffled(edges).slice(0, count)){
+    if(kind === "h") hs[r][c] = sol[r][c] === sol[r][c+1] ? EQ : NE;
+    else vs[r][c] = sol[r][c] === sol[r+1][c] ? EQ : NE;
+  }
+  return [hs, vs];
+}
+function reducePuzzle(grid, hs, vs, givensFloor, signsFloor){
+  const cells = [];
+  for(let r = 0; r < N; r++) for(let c = 0; c < N; c++) cells.push([r, c]);
+  let givens = N * N;
+  for(const [r, c] of shuffled(cells)){
+    if(givens <= givensFloor) break;
+    const saved = grid[r][c];
+    grid[r][c] = EMPTY;
+    if(countSolutions(grid, hs, vs) !== 1) grid[r][c] = saved;
+    else givens--;
+  }
+  const signs = [];
+  for(let r = 0; r < N; r++) for(let c = 0; c < N-1; c++) if(hs[r][c]) signs.push(["h", r, c]);
+  for(let r = 0; r < N-1; r++) for(let c = 0; c < N; c++) if(vs[r][c]) signs.push(["v", r, c]);
+  let left = signs.length;
+  for(const [kind, r, c] of shuffled(signs)){
+    if(left <= signsFloor) break;
+    const arr = kind === "h" ? hs : vs;
+    const saved = arr[r][c];
+    arr[r][c] = 0;
+    if(countSolutions(grid, hs, vs) !== 1) arr[r][c] = saved;
+    else left--;
+  }
+}
+function generateOnce(spec){
+  const sol = randomSolution();
+  const [hs, vs] = sampleSigns(sol, spec.signs);
+  const grid = sol.map(row => row.slice());
+  reducePuzzle(grid, hs, vs, spec.givensFloor, spec.signsFloor);
+  return [grid, hs, vs, sol];
+}
+function generate(diff){
+  const spec = DIFFS[diff];
+  let best = null, bestNodes = -1;
+  for(let t = 0; t < spec.trials; t++){
+    const cand = generateOnce(spec);
+    const stats = {nodes: 0};
+    countSolutions(cand[0], cand[1], cand[2], 2, stats);
+    if(stats.nodes > bestNodes){ best = cand; bestNodes = stats.nodes; }
+  }
+  return best;
+}
+
+// ===== UI =====
+const boardEl = document.getElementById("board");
+const msgEl = document.getElementById("msg");
+const timeEl = document.getElementById("time");
+const winsEl = document.getElementById("wins");
+let puzzle = null, player = null, locked = null, solution = null;
+let startedAt = null, timerId = null, wins = 0, finished = false;
+
+function cellPos(r, c){ return {row: 2 * r + 1, col: 2 * c + 1}; }
+function buildBoard(){
+  boardEl.innerHTML = "";
+  const [grid, hs, vs] = [puzzle.grid, puzzle.hs, puzzle.vs];
+  for(let r = 0; r < N; r++) for(let c = 0; c < N; c++){
+    const d = document.createElement("div");
+    d.className = "cell" + (locked[r][c] ? " given" : "");
+    d.style.gridRow = 2 * r + 1;
+    d.style.gridColumn = 2 * c + 1;
+    d.dataset.r = r; d.dataset.c = c;
+    if(!locked[r][c]) d.addEventListener("click", onCell);
+    boardEl.appendChild(d);
+  }
+  for(let r = 0; r < N; r++) for(let c = 0; c < N - 1; c++){
+    if(!hs[r][c]) continue;
+    const d = document.createElement("div");
+    d.className = "sign";
+    d.style.gridRow = 2 * r + 1;
+    d.style.gridColumn = 2 * c + 2;
+    d.innerHTML = "<span>" + (hs[r][c] === EQ ? "=" : "×") + "</span>";
+    boardEl.appendChild(d);
+  }
+  for(let r = 0; r < N - 1; r++) for(let c = 0; c < N; c++){
+    if(!vs[r][c]) continue;
+    const d = document.createElement("div");
+    d.className = "sign";
+    d.style.gridRow = 2 * r + 2;
+    d.style.gridColumn = 2 * c + 1;
+    d.innerHTML = "<span>" + (vs[r][c] === EQ ? "=" : "×") + "</span>";
+    boardEl.appendChild(d);
+  }
+}
+function render(){
+  const bad = violations(player, puzzle.hs, puzzle.vs);
+  boardEl.querySelectorAll(".cell").forEach(d => {
+    const r = +d.dataset.r, c = +d.dataset.c;
+    const v = player[r][c];
+    d.innerHTML = v === EMPTY ? "" :
+      (v === SUN ? '<span class="sun">☀</span>' : '<span class="moon">🌙</span>');
+    d.classList.toggle("bad", bad.has(r + "," + c));
+    d.classList.toggle("given", locked[r][c]);
+  });
+  return bad;
+}
+function fmt(sec){
+  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+}
+function startTimer(){
+  stopTimer();
+  startedAt = Date.now();
+  timeEl.textContent = "0:00";
+  timerId = setInterval(() => {
+    timeEl.textContent = fmt(Math.floor((Date.now() - startedAt) / 1000));
+  }, 500);
+}
+function stopTimer(){ if(timerId) clearInterval(timerId); timerId = null; }
+function newGame(){
+  const diff = document.getElementById("diff").value;
+  const [grid, hs, vs, sol] = generate(diff);
+  puzzle = {grid, hs, vs};
+  solution = sol;
+  player = grid.map(row => row.slice());
+  locked = grid.map(row => row.map(v => v !== EMPTY));
+  finished = false;
+  buildBoard();
+  render();
+  msgEl.textContent = "";
+  msgEl.className = "";
+  startTimer();
+}
+function onCell(ev){
+  if(finished) return;
+  const r = +ev.currentTarget.dataset.r, c = +ev.currentTarget.dataset.c;
+  if(locked[r][c]) return;
+  player[r][c] = player[r][c] === EMPTY ? SUN : player[r][c] === SUN ? MOON : EMPTY;
+  const bad = render();
+  const full = player.every(row => row.every(v => v !== EMPTY));
+  if(full && bad.size === 0){
+    finished = true;
+    stopTimer();
+    wins++;
+    winsEl.textContent = wins;
+    msgEl.textContent = "🎉 クリア！ タイム " + timeEl.textContent;
+    msgEl.className = "win";
+  }
+}
+document.getElementById("new").addEventListener("click", newGame);
+document.getElementById("diff").addEventListener("change", newGame);
+document.getElementById("reset").addEventListener("click", () => {
+  if(finished) return;
+  for(let r = 0; r < N; r++) for(let c = 0; c < N; c++)
+    if(!locked[r][c]) player[r][c] = EMPTY;
+  render();
+  msgEl.textContent = "";
+  msgEl.className = "";
+});
+document.getElementById("hint").addEventListener("click", () => {
+  if(finished) return;
+  const open = [];
+  for(let r = 0; r < N; r++) for(let c = 0; c < N; c++)
+    if(!locked[r][c] && player[r][c] !== solution[r][c]) open.push([r, c]);
+  if(!open.length) return;
+  const [r, c] = open[Math.floor(Math.random() * open.length)];
+  player[r][c] = solution[r][c];
+  locked[r][c] = true;
+  const bad = render();
+  const full = player.every(row => row.every(v => v !== EMPTY));
+  if(full && bad.size === 0){
+    finished = true;
+    stopTimer();
+    wins++;
+    winsEl.textContent = wins;
+    msgEl.textContent = "🎉 クリア！ タイム " + timeEl.textContent;
+    msgEl.className = "win";
+  }
+});
+document.getElementById("solve").addEventListener("click", () => {
+  player = solution.map(row => row.slice());
+  finished = true;
+  stopTimer();
+  render();
+  msgEl.textContent = "答えを表示しました";
+  msgEl.className = "";
+});
+newGame();
+</script>
+</body>
+</html>
